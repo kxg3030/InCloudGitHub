@@ -1959,8 +1959,365 @@
       "findings_count": 0,
       "scan_type": "auto:hybrid:file-capped",
       "scan_count": 1
+    },
+    "sky-jiangcheng/opensay": {
+      "first_scan": "2026-12-24 07:22:13",
+      "last_scan": "2026-12-24 07:22:13",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "waja-agent/waja": {
+      "first_scan": "2026-12-24 07:23:51",
+      "last_scan": "2026-12-24 07:23:51",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "DubuDubu/skydive-windows-analysis": {
+      "first_scan": "2026-12-24 07:23:54",
+      "last_scan": "2026-12-24 07:23:54",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "wnzai/magpie-rust": {
+      "first_scan": "2026-12-24 07:24:53",
+      "last_scan": "2026-12-24 07:24:53",
+      "findings_count": 1,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "fmadore/Live-translation": {
+      "first_scan": "2026-12-24 07:26:31",
+      "last_scan": "2026-12-24 07:26:31",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "coolgix/wanxiang-ime-macos": {
+      "first_scan": "2026-12-24 07:27:06",
+      "last_scan": "2026-12-24 07:27:06",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "hashgraph-online/awesome-ai-plugins": {
+      "first_scan": "2026-12-24 07:27:31",
+      "last_scan": "2026-12-24 07:27:31",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "bonellisystems/openllms-bench": {
+      "first_scan": "2026-12-24 07:28:08",
+      "last_scan": "2026-12-24 07:28:08",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "vllm-project/vllm": {
+      "first_scan": "2026-12-24 07:29:49",
+      "last_scan": "2026-12-24 07:29:49",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "bslab-cn/dsh-omni-link-bslab": {
+      "first_scan": "2026-12-24 07:30:04",
+      "last_scan": "2026-12-24 07:30:04",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "BerriAI/litellm": {
+      "first_scan": "2026-12-24 07:31:49",
+      "last_scan": "2026-12-24 07:31:49",
+      "findings_count": 5,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "SpaceOceanCorp/noca-control-panel": {
+      "first_scan": "2026-12-24 07:31:56",
+      "last_scan": "2026-12-24 07:31:56",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "FrannyBrave/districtsignal-ai": {
+      "first_scan": "2026-12-24 07:32:26",
+      "last_scan": "2026-12-24 07:32:26",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "jaykk99/termux-code": {
+      "first_scan": "2026-12-24 07:34:06",
+      "last_scan": "2026-12-24 07:34:06",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "xianyu110/awesome-fable-5.5": {
+      "first_scan": "2026-12-24 07:34:15",
+      "last_scan": "2026-12-24 07:34:15",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "Oathbreaker-AI/deepseek-v4.1-flash-1214-abliterated": {
+      "first_scan": "2026-12-24 07:34:20",
+      "last_scan": "2026-12-24 07:34:20",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "moukrea/ClaudeRelais": {
+      "first_scan": "2026-12-24 07:35:56",
+      "last_scan": "2026-12-24 07:35:56",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "bbuehne/cc-docket": {
+      "first_scan": "2026-12-24 07:36:21",
+      "last_scan": "2026-12-24 07:36:21",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "msichalwe/claude9": {
+      "first_scan": "2026-12-24 07:37:18",
+      "last_scan": "2026-12-24 07:37:18",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "pragnya-works/Edward": {
+      "first_scan": "2026-12-24 07:38:56",
+      "last_scan": "2026-12-24 07:38:56",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "ChukarAI/Vibe_Router": {
+      "first_scan": "2026-12-24 07:39:51",
+      "last_scan": "2026-12-24 07:39:51",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "GreggDurishan/Claude-Code-Llama-Templates": {
+      "first_scan": "2026-12-24 07:39:58",
+      "last_scan": "2026-12-24 07:39:58",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "DarioZinno/lente_ai": {
+      "first_scan": "2026-12-24 07:40:07",
+      "last_scan": "2026-12-24 07:40:07",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "Wings-030/Antigravity-Gemini-Theme": {
+      "first_scan": "2026-12-24 07:40:33",
+      "last_scan": "2026-12-24 07:40:33",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "yushu-ing/MacOverseas": {
+      "first_scan": "2026-12-24 07:41:02",
+      "last_scan": "2026-12-24 07:41:02",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "VicWang17/moon-notes": {
+      "first_scan": "2026-12-24 07:41:23",
+      "last_scan": "2026-12-24 07:41:23",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "fournarin/sortdesk": {
+      "first_scan": "2026-12-24 07:42:58",
+      "last_scan": "2026-12-24 07:42:58",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "javadzareei/review-ledger": {
+      "first_scan": "2026-12-24 07:43:31",
+      "last_scan": "2026-12-24 07:43:31",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "bslab-cn/dsh-quota-gemini-bslab": {
+      "first_scan": "2026-12-24 07:43:45",
+      "last_scan": "2026-12-24 07:43:45",
+      "findings_count": 1,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "bslab-cn/dsh-image-video-canvas-bslab": {
+      "first_scan": "2026-12-24 07:43:53",
+      "last_scan": "2026-12-24 07:43:53",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "f2jp2kf-1994/odontoagente-rag-n8n": {
+      "first_scan": "2026-12-24 07:43:55",
+      "last_scan": "2026-12-24 07:43:55",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "tddworks/ClaudeBar": {
+      "first_scan": "2026-12-24 07:45:34",
+      "last_scan": "2026-12-24 07:45:34",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "auther126/nano-proportion-tuner": {
+      "first_scan": "2026-12-24 07:45:42",
+      "last_scan": "2026-12-24 07:45:42",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "ai-yukin/dsh-0-tools": {
+      "first_scan": "2026-12-24 07:45:57",
+      "last_scan": "2026-12-24 07:45:57",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "jadmag007/jadmag-hermes-plugins": {
+      "first_scan": "2026-12-24 07:46:04",
+      "last_scan": "2026-12-24 07:46:04",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "Philosopher0707/workmate": {
+      "first_scan": "2026-12-24 07:47:27",
+      "last_scan": "2026-12-24 07:47:27",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "Cheeks2184/voice-typing": {
+      "first_scan": "2026-12-24 07:48:04",
+      "last_scan": "2026-12-24 07:48:04",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "sl10627/openrouter-panel-cloud": {
+      "first_scan": "2026-12-24 07:48:09",
+      "last_scan": "2026-12-24 07:48:09",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "ttokunaga-ja/ccAnymodel": {
+      "first_scan": "2026-12-24 07:48:22",
+      "last_scan": "2026-12-24 07:48:22",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "Gargeya-Grey/Odicto-Mobile": {
+      "first_scan": "2026-12-24 07:49:57",
+      "last_scan": "2026-12-24 07:49:57",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "FunnymeowwooV0/star-observatory": {
+      "first_scan": "2026-12-24 07:51:24",
+      "last_scan": "2026-12-24 07:51:24",
+      "findings_count": 2,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "modelpop-ai/benchmarks": {
+      "first_scan": "2026-12-24 07:51:31",
+      "last_scan": "2026-12-24 07:51:31",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "developerz-ai/lol": {
+      "first_scan": "2026-12-24 07:53:09",
+      "last_scan": "2026-12-24 07:53:09",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "PUCTech/rayume": {
+      "first_scan": "2026-12-24 07:54:48",
+      "last_scan": "2026-12-24 07:54:48",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "milan-sde/Claude-with-Bedrock-Course": {
+      "first_scan": "2026-12-24 07:54:55",
+      "last_scan": "2026-12-24 07:54:55",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "jesamkim/awsdive": {
+      "first_scan": "2026-12-24 07:54:58",
+      "last_scan": "2026-12-24 07:54:58",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "AdamBien/zsmith": {
+      "first_scan": "2026-12-24 07:56:35",
+      "last_scan": "2026-12-24 07:56:35",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "subhamviky/e2a-managed-providers": {
+      "first_scan": "2026-12-24 07:58:16",
+      "last_scan": "2026-12-24 07:58:16",
+      "findings_count": 1,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "tiqsclass6/full-cloud-dashboard": {
+      "first_scan": "2026-12-24 07:59:53",
+      "last_scan": "2026-12-24 07:59:53",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "awaku7/agentcli": {
+      "first_scan": "2026-12-24 08:01:34",
+      "last_scan": "2026-12-24 08:01:34",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "omarluq/cc-relay": {
+      "first_scan": "2026-12-24 08:03:12",
+      "last_scan": "2026-12-24 08:03:12",
+      "findings_count": 1,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
     }
   },
-  "total_scanned": 280,
-  "last_updated": "2026-12-24 05:57:30"
+  "total_scanned": 331,
+  "last_updated": "2026-12-24 08:03:12"
 }
