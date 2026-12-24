@@ -1574,8 +1574,71 @@
       "findings_count": 0,
       "scan_type": "auto:hybrid",
       "scan_count": 1
+    },
+    "Anushka13-bit/llm-gateway": {
+      "first_scan": "2026-12-24 03:31:22",
+      "last_scan": "2026-12-24 03:31:22",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "xmaxxxx/loglens": {
+      "first_scan": "2026-12-24 03:31:34",
+      "last_scan": "2026-12-24 03:31:34",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "ahmedgeeter/ai-rag-chatbot": {
+      "first_scan": "2026-12-24 03:31:48",
+      "last_scan": "2026-12-24 03:31:48",
+      "findings_count": 2,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "roomkit-live/roomkit-oskv": {
+      "first_scan": "2026-12-24 03:33:02",
+      "last_scan": "2026-12-24 03:33:02",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "gcc-luo/wechat-ai-typesetting": {
+      "first_scan": "2026-12-24 03:33:19",
+      "last_scan": "2026-12-24 03:33:19",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "cedric300k/Boot.dev-AI-Agent-in-Python-Course": {
+      "first_scan": "2026-12-24 03:33:20",
+      "last_scan": "2026-12-24 03:33:20",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:no-access",
+      "scan_count": 1
+    },
+    "Mr-YuHengLi/OpenAIGE-Mail": {
+      "first_scan": "2026-12-24 03:33:43",
+      "last_scan": "2026-12-24 03:33:43",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "quant-scraper/AI-ML-Internships-New-Grad-2027": {
+      "first_scan": "2026-12-24 03:33:45",
+      "last_scan": "2026-12-24 03:33:45",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "AussieIce/Dogflooded": {
+      "first_scan": "2026-12-24 03:34:04",
+      "last_scan": "2026-12-24 03:34:04",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
     }
   },
-  "total_scanned": 225,
-  "last_updated": "2026-12-24 03:28:13"
+  "total_scanned": 234,
+  "last_updated": "2026-12-24 03:34:04"
 }
