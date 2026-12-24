@@ -3,8 +3,8 @@ name: AI API Key Scanner - Events Monitor
 
 on:
   schedule:
-    # 每小时整点启动一轮，每轮持续运行 55 分钟，配合 concurrency 实现全天无缝接力持续采集
-    - cron: '0 * * * *'
+    # 每小时第 17 分错峰启动一轮（避开整点 :00 全网拥堵丢单），每轮持续 55 分钟无缝接力采集
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       event_scope:

@@ -3,8 +3,8 @@ name: AI API Key Scanner - Scheduled Scan
 
 on:
   schedule:
-    # 每 2 小时整点执行一轮（每天 12 轮）
-    - cron: '0 */2 * * *'
+    # 每 2 小时第 37 分错峰执行一轮（每天 12 轮，避开整点 :00 拥堵并与 Events 启动时刻错开）
+    - cron: '37 */2 * * *'
   workflow_dispatch:
     inputs:
       max_repos:

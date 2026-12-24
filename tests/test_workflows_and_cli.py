@@ -24,7 +24,7 @@ class TestWorkflowsAndCLI(unittest.TestCase):
         event_wf = yaml.safe_load((WORKFLOWS_DIR / "event-monitor.yml").read_text(encoding="utf-8"))
         # PyYAML 中裸 `on:` 可能解析为布尔键 True
         on_section = event_wf.get("on", event_wf.get(True, {}))
-        self.assertEqual(on_section["schedule"][0]["cron"], "0 * * * *")
+        self.assertEqual(on_section["schedule"][0]["cron"], "17 * * * *")
         dispatch_inputs = on_section["workflow_dispatch"]["inputs"]
         self.assertEqual(dispatch_inputs["duration_minutes"]["default"], 55)
         self.assertEqual(dispatch_inputs["max_events"]["default"], 0)
@@ -35,7 +35,7 @@ class TestWorkflowsAndCLI(unittest.TestCase):
 
         sched_wf = yaml.safe_load((WORKFLOWS_DIR / "scheduled-scan.yml").read_text(encoding="utf-8"))
         sched_on = sched_wf.get("on", sched_wf.get(True, {}))
-        self.assertEqual(sched_on["schedule"][0]["cron"], "0 */2 * * *")
+        self.assertEqual(sched_on["schedule"][0]["cron"], "37 */2 * * *")
         self.assertEqual(sched_on["workflow_dispatch"]["inputs"]["max_repos"]["default"], 120)
         self.assertEqual(sched_on["workflow_dispatch"]["inputs"]["discovery_mode"]["default"], "hybrid")
         self.assertEqual(sched_on["workflow_dispatch"]["inputs"]["recent_days"]["default"], 3)
