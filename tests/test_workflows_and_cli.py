@@ -36,9 +36,19 @@ class TestWorkflowsAndCLI(unittest.TestCase):
             self.assertIn("set -o pipefail", raw, f"{wf_path.name} 应开启 pipefail 防止管道掩盖失败")
             self.assertIn("--summary-json .run_summary.json", raw)
 
-            # 检查所有 step.run 不得直接插值 github.event.inputs（防止命令注入），并校验内嵌 Python 代码语法
+            # 确认已彻底禁用 Issue 创建权限与步骤（仅做扫描，不上报任何 Issue）
+            permissions = parsed.get("permissions") or {}
+            self.assertNotIn("issues", permissions, f"{wf_path.name} 不应启用 issues 权限")
+
+            # 检查所有 step：不得启用 Issue 创建步骤、不得直接插值 github.event.inputs、并校验内嵌 Python 代码语法
             for job_cfg in parsed["jobs"].values():
                 for step in job_cfg.get("steps", []):
+                    uses = str(step.get("uses") or "")
+                    self.assertNotIn(
+                        "actions/github-script",
+                        uses,
+                        f"{wf_path.name} step '{step.get('name')}' 不应启用 Issue 创建脚本",
+                    )
                     run_script = step.get("run")
                     if isinstance(run_script, str):
                         self.assertIsNone(

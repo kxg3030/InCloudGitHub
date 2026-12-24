@@ -24,7 +24,7 @@ concurrency:
 
 permissions:
   contents: write
-  issues: write
+  # issues: write  # 已禁用 Issue 创建，仅做扫描与报告保存
 
 jobs:
   scheduled-scan:
@@ -32,25 +32,25 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - name: 📅 显示执行时间
+      - name: Show execution time
         run: |
-          echo "🕐 当前时间（UTC）: $(date -u)"
-          echo "🕐 当前时间（北京）: $(TZ='Asia/Shanghai' date)"
+          echo "UTC: $(date -u)"
+          echo "Beijing: $(TZ='Asia/Shanghai' date)"
 
-      - name: 📥 检出代码
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: 🐍 设置 Python
+      - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
 
-      - name: 📦 安装依赖
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: 🔍 执行定时扫描
+      - name: Run scheduled scan
         id: scan
         env:
           GITHUB_TOKEN: ${{ secrets.GH_SCAN_TOKEN }}
@@ -72,7 +72,7 @@ jobs:
             exit 1
           fi
 
-      - name: 📊 解析运行摘要
+      - name: Parse run summary
         id: analyze
         if: always()
         run: |
@@ -102,39 +102,37 @@ jobs:
               f.write(f"high_confidence={int(data['high_count'])}\n")
               f.write(f"medium_confidence={int(data['medium_count'])}\n")
               f.write(f"repos_count={int(data['repos_count'])}\n")
-              f.write(f"needs_alert={'true' if data['has_findings'] else 'false'}\n")
+              f.write(f"has_findings={'true' if data['has_findings'] else 'false'}\n")
 
-          print(f"📊 统计: 总计={data['total_findings']}, 高危={data['high_count']}, 中危={data['medium_count']}, 报告={data['report_path']}")
+          print(f"统计: 总计={data['total_findings']}, 高危={data['high_count']}, 中危={data['medium_count']}, 报告={data['report_path']}")
           PY
 
-      - name: 📝 生成工作流摘要
+      - name: Write workflow summary
         if: always()
         env:
           REPORT_PATH: ${{ steps.analyze.outputs.report_path }}
           SCAN_STATUS: ${{ steps.scan.outputs.scan_status }}
-          HIGH_COUNT: ${{ steps.analyze.outputs.high_confidence }}
-          MEDIUM_COUNT: ${{ steps.analyze.outputs.medium_confidence }}
           TOTAL_COUNT: ${{ steps.analyze.outputs.total_findings }}
         run: |
           {
-            echo "# 🔍 定时扫描报告"
+            echo "# 定时扫描报告"
             echo ""
-            echo "- **执行时间 (UTC)**: $(date -u '+%Y-%m-%d %H:%M:%S')"
-            echo "- **扫描模式**: 自动搜索 AI 相关项目"
-            echo "- **扫描状态**: ${SCAN_STATUS}"
-            echo "- **总问题数**: ${TOTAL_COUNT}（高危: ${HIGH_COUNT}，中危: ${MEDIUM_COUNT}）"
-            echo "- **本次报告**: \`${REPORT_PATH}\`"
+            echo "- 执行时间 (UTC): $(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo "- 扫描模式: 自动搜索 AI 相关项目"
+            echo "- 扫描状态: ${SCAN_STATUS}"
+            echo "- 命中数: ${TOTAL_COUNT}"
+            echo "- 本次报告: \`${REPORT_PATH}\`"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ -n "$REPORT_PATH" ] && [ -f "$REPORT_PATH" ]; then
-            echo "## 📄 本次报告预览（前 100 行）" >> "$GITHUB_STEP_SUMMARY"
+            echo "## 本次报告预览（前 100 行）" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             head -n 100 "$REPORT_PATH" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: 📤 上传报告与日志 Artifact
+      - name: Upload report and log artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -146,7 +144,7 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
-      - name: 💾 提交扫描历史和报告
+      - name: Commit scan history and report
         if: always()
         run: |
           git config user.name "github-actions[bot]"
@@ -167,102 +165,21 @@ jobs:
           git commit -m "chore(scan): 更新定时扫描历史与报告 [skip ci]"
 
           git pull --rebase origin "${GITHUB_REF_NAME:-main}" || {
-            echo "⚠️ Rebase 冲突，放弃变基并使用远端合并策略"
+            echo "Rebase 冲突，放弃变基并使用远端合并策略"
             git rebase --abort || true
             git pull --no-rebase -X ours origin "${GITHUB_REF_NAME:-main}"
           }
 
           if ! git push; then
-            echo "⚠️ 推送被远端拒绝（常见原因：开启了 GitHub Push Protection 且报告未脱敏）。报告已通过 Artifact 保存。"
+            echo "推送被远端拒绝（可能开启了 GitHub Push Protection）。报告已通过 Artifact 保存。"
           else
-            echo "✅ 已提交并推送: 历史文件 $HISTORY_CHANGED 个, 报告文件 $REPORTS_CHANGED 个"
+            echo "已提交并推送: 历史文件 $HISTORY_CHANGED 个, 报告文件 $REPORTS_CHANGED 个"
           fi
 
-      - name: 🚨 创建或更新告警 Issue
-        if: always() && steps.analyze.outputs.needs_alert == 'true'
-        uses: actions/github-script@v7
-        env:
-          REPORT_PATH: ${{ steps.analyze.outputs.report_path }}
-          TOTAL_FINDINGS: ${{ steps.analyze.outputs.total_findings }}
-          HIGH_CONFIDENCE: ${{ steps.analyze.outputs.high_confidence }}
-          MEDIUM_CONFIDENCE: ${{ steps.analyze.outputs.medium_confidence }}
-        with:
-          script: |
-            const fs = require('fs');
-            const reportPath = process.env.REPORT_PATH;
-            if (!reportPath || !fs.existsSync(reportPath)) {
-              core.warning(`未找到本次报告文件: ${reportPath}`);
-              return;
-            }
-
-            const content = fs.readFileSync(reportPath, 'utf8');
-            const preview = content.split('\n').slice(0, 150).join('\n');
-            const total = Number(process.env.TOTAL_FINDINGS || 0);
-            const high = Number(process.env.HIGH_CONFIDENCE || 0);
-            const medium = Number(process.env.MEDIUM_CONFIDENCE || 0);
-            const today = new Date().toISOString().split('T')[0];
-
-            const existingIssues = await github.rest.issues.listForRepo({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              labels: 'auto-scan,security',
-              state: 'open'
-            });
-            const todayIssue = existingIssues.data.find(issue => issue.title.includes(today));
-
-            if (todayIssue) {
-              const updateBody = [
-                '## 🔄 定时扫描增量更新',
-                '',
-                `- 扫描时间 (UTC): ${new Date().toISOString()}`,
-                `- Workflow Run: [#${context.runNumber}](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
-                `- 报告文件: \`${reportPath}\``,
-                `- 统计: 总计 ${total} 个（高危 ${high} / 中危 ${medium}）`,
-                '',
-                '<details><summary>展开本次报告预览</summary>',
-                '',
-                '```',
-                preview,
-                '```',
-                '',
-                '</details>',
-              ].join('\n');
-
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: todayIssue.number,
-                body: updateBody
-              });
-            } else {
-              const issueTitle = `🚨 [${today}] 定时扫描发现 ${total} 个潜在密钥泄露`;
-              const issueBody = [
-                '# 🔍 定时扫描告警',
-                '',
-                `- 扫描日期: ${today}`,
-                `- 执行时间 (UTC): ${new Date().toISOString()}`,
-                `- Workflow: [Run #${context.runNumber}](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
-                `- 报告文件: \`${reportPath}\``,
-                '',
-                '## 📊 统计',
-                `- 🔴 高危: ${high}`,
-                `- 🟡 中危: ${medium}`,
-                `- 📦 总计: ${total}`,
-                '',
-                '## 📄 报告预览',
-                '',
-                '```',
-                preview,
-                '```',
-                '',
-                `完整报告请查看 [Artifacts](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})。`,
-              ].join('\n');
-
-              await github.rest.issues.create({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                title: issueTitle,
-                body: issueBody,
-                labels: ['security', 'auto-scan']
-              });
-            }
+      # 已禁用 Issue 创建：仅做扫描与报告保存，不创建或上报任何 Issue
+      # - name: Create or update alert issue
+      #   if: always() && steps.analyze.outputs.has_findings == 'true'
+      #   uses: actions/github-script@v7
+      #   with:
+      #     script: |
+      #       ...

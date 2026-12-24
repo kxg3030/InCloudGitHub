@@ -1,5 +1,6 @@
 """ReportGenerator、ScanHistory、GitHubScanner 与 CloudScanner 回归测试。"""
 import json
+import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -14,11 +15,13 @@ from scanner import CloudScanner
 
 
 SYNTHETIC_KEY = "sk-proj-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz01234567"
+# 匹配常见 emoji、符号图标与 Unicode 框线字符
+UNICODE_ICON_RE = re.compile(r"[\u2500-\u257F\u2600-\u27BF\U0001F300-\U0001FAFF]")
 
 
 class TestReportGeneratorAndHistory(unittest.TestCase):
-    def test_report_outputs_unmasked_secret_by_default(self):
-        """LBA-7: 报告默认不做脱敏，完整输出原始密钥与代码行。"""
+    def test_report_outputs_concise_unmasked_fields_without_unicode_icons(self):
+        """报告仅保留时间、仓库地址、文件路径、匹配规则、代码片段，默认不脱敏且无多余图标。"""
         with tempfile.TemporaryDirectory() as tmpdir:
             generator = ReportGenerator(output_dir=tmpdir)
             findings = [
@@ -40,8 +43,16 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
                 scan_type="auto:ai-projects",
             )
             content = Path(report_path).read_text(encoding="utf-8")
-            self.assertIn(f"🔐 密钥内容: {SYNTHETIC_KEY}", content)
-            self.assertIn(f'OPENAI_API_KEY = "{SYNTHETIC_KEY}"', content)
+            self.assertIsNone(UNICODE_ICON_RE.search(content), f"报告不应包含 Unicode 图标:\n{content}")
+            self.assertIn("时间: 2026-12-24 10:00:00", content)
+            self.assertIn("仓库地址: https://github.com/acme/demo", content)
+            self.assertIn("文件路径: app/config.py:12", content)
+            self.assertIn("匹配规则: OpenAI Project API Key (sk-proj-...)", content)
+            self.assertIn(f'代码片段: OPENAI_API_KEY = "{SYNTHETIC_KEY}"', content)
+            # 不应输出冗余的安全建议或风险框线
+            self.assertNotIn("安全建议", content)
+            self.assertNotIn("风险等级", content)
+            self.assertNotIn("密钥内容", content)
 
     def test_report_supports_optional_masking_when_enabled(self):
         """显式启用 mask_secrets=True 时对密钥与代码行均脱敏。"""

@@ -1,5 +1,6 @@
 """EventArchiver 与 GitHubEventMonitor 端到端集成测试（幂等归档、跨日分片、断点续采、持续轮询）。"""
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ from github_events import GitHubAuthError, GitHubEventsClient
 
 SYNTHETIC_KEY_1 = "sk-proj-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz01234567"
 SYNTHETIC_KEY_2 = "AIzaSyAbCdEf0123456789_GhIjKlMnOpQrStUv"
+UNICODE_ICON_RE = re.compile(r"[\u2500-\u257F\u2600-\u27BF\U0001F300-\U0001FAFF]")
 
 
 def _make_response(status_code=200, json_data=None, headers=None, text=""):
@@ -75,8 +77,13 @@ class TestEventArchiver(unittest.TestCase):
             self.assertEqual(json.loads(day1_jsonl[0])["secret"], SYNTHETIC_KEY_1)
 
             day1_md = (Path(tmpdir) / "archives/summaries/2026-12-23.md").read_text(encoding="utf-8")
+            self.assertIsNone(UNICODE_ICON_RE.search(day1_md))
+            self.assertIn("| 时间 (UTC) | 仓库地址 | 文件路径 | 匹配规则 | 代码片段 |", day1_md)
+            self.assertIn("https://github.com/acme/demo", day1_md)
+            self.assertIn("`app.py:10`", day1_md)
+            self.assertIn("OpenAI Project API Key (sk-proj-...)", day1_md)
             self.assertIn(SYNTHETIC_KEY_1, day1_md)
-            self.assertIn("总命中数**: 1", day1_md)
+            self.assertIn("命中数: 1", day1_md)
 
     def test_cursor_bounds_processed_ids_and_isolates_scopes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
