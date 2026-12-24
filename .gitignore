@@ -42,10 +42,9 @@ ENV/
 *.log
 temp_repos/
 
-# Scan reports, event archives & history (tracked for private audit repos)
+# Scan reports & history (tracked for private audit repos)
 # scan_reports/
 # scan_history/
-# archives/
 
 # OS
 .DS_Store

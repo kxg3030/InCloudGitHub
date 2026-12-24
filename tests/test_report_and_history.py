@@ -42,6 +42,7 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
                 datetime.now() - timedelta(seconds=5),
                 scan_type="auto:ai-projects",
             )
+            self.assertRegex(Path(report_path).name, r"^scan_resp_report_\d{8}_\d{6}\.txt$")
             content = Path(report_path).read_text(encoding="utf-8")
             self.assertIsNone(UNICODE_ICON_RE.search(content), f"报告不应包含 Unicode 图标:\n{content}")
             self.assertIn("时间: 2026-12-24 10:00:00", content)
@@ -88,7 +89,7 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
                 {"repo_url": "https://github.com/a/b", "confidence": "medium"},
             ]
             summary = ReportGenerator.build_run_summary(
-                report_path="scan_reports/scan_report_20261224.txt",
+                report_path="scan_reports/scan_resp_report_20261224_100000.txt",
                 scan_results=findings,
                 scan_type="auto:ai-projects",
             )
@@ -99,7 +100,7 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
             self.assertEqual(loaded["medium_count"], 1)
             self.assertEqual(loaded["repos_count"], 1)
             self.assertTrue(loaded["has_findings"])
-            self.assertEqual(loaded["report_path"], "scan_reports/scan_report_20261224.txt")
+            self.assertEqual(loaded["report_path"], "scan_reports/scan_resp_report_20261224_100000.txt")
 
     def test_cloud_scanner_respects_output_dir_and_writes_summary(self):
         """LBA-4: CloudScanner 正确透传 output_dir 与 summary_json_path。"""

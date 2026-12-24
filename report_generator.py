@@ -50,7 +50,7 @@ class ReportGenerator:
         self._ensure_output_dir()
         report_time = datetime.now()
         timestamp = report_time.strftime("%Y%m%d_%H%M%S")
-        filename = f"scan_report_{timestamp}.txt"
+        filename = f"scan_resp_report_{timestamp}.txt"
         filepath = os.path.join(self.output_dir, filename)
 
         duration = max(0.0, (report_time - scan_start_time).total_seconds())

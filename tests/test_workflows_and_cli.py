@@ -21,6 +21,18 @@ class TestWorkflowsAndCLI(unittest.TestCase):
         actual = {p.name for p in WORKFLOWS_DIR.glob("*.yml")}
         self.assertEqual(actual, expected)
 
+        event_wf = yaml.safe_load((WORKFLOWS_DIR / "event-monitor.yml").read_text(encoding="utf-8"))
+        # PyYAML 中裸 `on:` 可能解析为布尔键 True
+        on_section = event_wf.get("on", event_wf.get(True, {}))
+        self.assertEqual(on_section["schedule"][0]["cron"], "0 * * * *")
+        dispatch_inputs = on_section["workflow_dispatch"]["inputs"]
+        self.assertEqual(dispatch_inputs["duration_minutes"]["default"], 55)
+        self.assertEqual(dispatch_inputs["max_events"]["default"], 0)
+        self.assertEqual(event_wf["jobs"]["event-monitor"]["timeout-minutes"], 62)
+        event_wf_raw = (WORKFLOWS_DIR / "event-monitor.yml").read_text(encoding="utf-8")
+        self.assertIn("--output-dir \"$OUTPUT_DIR\"", event_wf_raw)
+        self.assertNotIn("archives/", event_wf_raw)
+
         for wf_path in sorted(WORKFLOWS_DIR.glob("*.yml")):
             raw = wf_path.read_text(encoding="utf-8")
             parsed = yaml.safe_load(raw)

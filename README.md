@@ -14,11 +14,10 @@
    - 支持 `ETag` / `If-None-Match`（304 不扣配额）、严格遵守 `X-Poll-Interval` 与 `X-RateLimit-*` 限流保护。
    - **双模式运行**：
      - 本地 CLI 常驻轮询（`--events --continuous`，支持 `Ctrl+C` / `SIGTERM` 优雅落盘）；
-     - GitHub Actions 定时窗口增量采集（`event-monitor.yml`，每 15 分钟采集 8 分钟并回写游标与归档）。
-   - **幂等归档与同源汇总**：
-     - 游标持久化：`scan_history/event_cursor.json`（按 scope 独立维护 `ETag` 与有界滑动窗口 `processed_event_ids`）；
-     - 原始结构化明细：`archives/events/YYYY-MM-DD.jsonl`（基于确定性 `finding_id` 幂等去重）；
-     - 每日可读汇总：`archives/summaries/YYYY-MM-DD.txt`（由当日 JSONL 全量重建，与 `scan_reports/*.txt` 保持统一的分块纯文本格式）。
+     - GitHub Actions 每小时无缝接力持续采集（`event-monitor.yml`，每小时整点启动、每轮持续运行 55 分钟、不限事件条数，结束后自动回写游标与归档）。
+   - **统一归档与幂等去重**：
+     - 游标与去重状态：`scan_history/event_cursor.json`（按 scope 独立维护 `ETag`、有界 `processed_event_ids` 与 `archived_finding_ids`）；
+     - 统一纯文本报告：`scan_reports/scan_event_report_YYYYMMDD_HHMMSS.txt`（仅当有新命中时生成，与 `scan_reports/scan_resp_report_*.txt` 格式完全统一）。
 
 2. **既有全仓扫描（已修复核心缺陷）**
    - 支持 `--auto`、`--user`、`--org`、`--repo` 四种全仓扫描模式。
@@ -50,8 +49,8 @@ python scan_github.py --events --once
 # 本地常驻持续轮询（尊重 ETag 与 X-Poll-Interval，Ctrl+C 优雅停止并落盘）
 python scan_github.py --events --continuous
 
-# 定时窗口采集（运行 8 分钟，最多处理 120 个 PushEvent，适合定时任务 / Actions）
-python scan_github.py --events --duration-minutes 8 --max-events 120
+# 定时窗口采集（运行 55 分钟、不限事件条数，适合每小时接力 / Actions）
+python scan_github.py --events --duration-minutes 55 --max-events 0
 
 # 仅监听指定组织 / 用户 / 单个仓库的推送事件
 python scan_github.py --events --event-scope org --event-target your-org --continuous
@@ -79,7 +78,7 @@ python scan_github.py --repo owner/repo_name --output-dir ./custom_reports
 
 | 工作流文件 | 触发方式 | 用途 |
 |---|---|---|
-| [.github/workflows/event-monitor.yml](.github/workflows/event-monitor.yml) | 每 15 分钟定时 + 手动 | 持续监听 GitHub Events API 新推送，按日归档至 `archives/` 并更新游标（不创建 Issue） |
+| [.github/workflows/event-monitor.yml](.github/workflows/event-monitor.yml) | 每小时整点接力 + 手动 | 每轮持续 55 分钟监听 GitHub Events API 新推送（不限条数），统一输出至 `scan_reports/scan_event_report_*.txt`（不创建 Issue） |
 | [.github/workflows/scheduled-scan.yml](.github/workflows/scheduled-scan.yml) | 每天 UTC 02:00 + 手动 | 每日自动搜索并全仓扫描 AI 仓库，提交精简报告至 `scan_reports/`（不创建 Issue） |
 | [.github/workflows/manual-scan.yml](.github/workflows/manual-scan.yml) | 仅手动触发 | 按需扫描指定用户、组织、单仓或自动搜索项目（不创建 Issue） |
 
@@ -88,14 +87,12 @@ python scan_github.py --repo owner/repo_name --output-dir ./custom_reports
 ## 归档与目录说明
 
 ```text
-archives/
-├── events/YYYY-MM-DD.jsonl       # 按事件 UTC 日期分片的幂等结构化明细（JSONL）
-└── summaries/YYYY-MM-DD.txt      # 与 scan_reports/*.txt 格式统一的每日分块纯文本汇总
-scan_history/
-├── scanned_repos.json            # 全仓扫描已扫描仓库历史
-└── event_cursor.json             # GitHub Events API 按 scope 隔离的增量游标
 scan_reports/
-└── scan_report_YYYYMMDD_HHMMSS.txt  # 全仓扫描报告
+├── scan_resp_report_YYYYMMDD_HHMMSS.txt   # 全仓扫描报告（scheduled / manual）
+└── scan_event_report_YYYYMMDD_HHMMSS.txt  # Events 推送实时监测报告（event-monitor）
+scan_history/
+├── scanned_repos.json                     # 全仓扫描已扫描仓库历史
+└── event_cursor.json                      # GitHub Events API 按 scope 隔离的游标与去重状态
 ```
 
 ---

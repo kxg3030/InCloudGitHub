@@ -8,6 +8,7 @@ GitHub Events API 持续采集与匹配编排器
 import signal
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
 from config import (
@@ -164,10 +165,14 @@ class GitHubEventMonitor:
         self,
         cursor: EventCursorState,
         processed_set: Set[str],
+        accumulated_findings: List[EventFinding],
+        scan_start_dt: datetime,
+        current_report_path: Optional[Path] = None,
         max_pages: int = 3,
         remaining_event_budget: Optional[int] = None,
+        deadline: Optional[float] = None,
     ) -> Dict:
-        """执行单次轮询：拉取新事件页 -> 过滤已处理 -> 拉取 Diff 匹配 -> 归档并更新游标。"""
+        """执行单次轮询：拉取新事件页 -> 过滤已处理 -> 拉取 Diff 匹配 -> 归档至 scan_event_report_*.txt 并更新游标。"""
         poll_stats = {
             "not_modified": False,
             "rate_limited": False,
@@ -176,9 +181,7 @@ class GitHubEventMonitor:
             "push_events_skipped": 0,
             "new_findings": [],
             "written_count": 0,
-            "touched_dates": [],
-            "archive_files": [],
-            "summary_files": [],
+            "report_path": str(current_report_path) if current_report_path else None,
             "poll_interval": self.poll_interval_seconds,
             "retry_after": None,
             "rate_limit_reset": None,
@@ -236,6 +239,8 @@ class GitHubEventMonitor:
         for push_event in collected_push_events:
             if self._stop_requested:
                 break
+            if deadline is not None and self._monotonic() >= deadline:
+                break
             if budget is not None and budget <= 0:
                 break
             if (
@@ -282,12 +287,16 @@ class GitHubEventMonitor:
                 batch_findings.extend(findings)
 
         if batch_findings:
-            write_result = self.archiver.archive_findings(batch_findings)
+            write_result = self.archiver.archive_findings(
+                findings=batch_findings,
+                cursor=cursor,
+                accumulated_findings=accumulated_findings,
+                scan_start_time=scan_start_dt,
+                report_path=current_report_path,
+            )
             poll_stats["new_findings"] = write_result.written_findings
             poll_stats["written_count"] = write_result.written_count
-            poll_stats["touched_dates"] = write_result.touched_dates
-            poll_stats["archive_files"] = write_result.archive_files
-            poll_stats["summary_files"] = write_result.summary_files
+            poll_stats["report_path"] = write_result.report_path
             cursor.total_findings_archived += write_result.written_count
 
         cursor.etag = new_etag
@@ -342,6 +351,7 @@ class GitHubEventMonitor:
         processed_set: Set[str] = set(cursor.processed_event_ids)
 
         started_at = utc_now_iso()
+        scan_start_dt = datetime.now()
         start_mono = self._monotonic()
         deadline = start_mono + duration_minutes * 60.0 if duration_minutes > 0 else None
 
@@ -351,9 +361,7 @@ class GitHubEventMonitor:
         total_push_skipped = 0
         all_new_findings: List[EventFinding] = []
         total_written = 0
-        touched_dates: Set[str] = set()
-        archive_files: Set[str] = set()
-        summary_files: Set[str] = set()
+        run_report_path: Optional[Path] = None
         consecutive_errors = 0
         stop_reason = "completed"
 
@@ -380,8 +388,12 @@ class GitHubEventMonitor:
                     stats = self._poll_once(
                         cursor=cursor,
                         processed_set=processed_set,
+                        accumulated_findings=all_new_findings,
+                        scan_start_dt=scan_start_dt,
+                        current_report_path=run_report_path,
                         max_pages=max_pages,
                         remaining_event_budget=remaining_budget,
+                        deadline=deadline,
                     )
                     consecutive_errors = 0
                 except GitHubAuthError:
@@ -403,10 +415,8 @@ class GitHubEventMonitor:
                 total_push_scanned += stats["push_events_scanned"]
                 total_push_skipped += stats["push_events_skipped"]
                 total_written += stats["written_count"]
-                all_new_findings.extend(stats["new_findings"])
-                touched_dates.update(stats["touched_dates"])
-                archive_files.update(stats["archive_files"])
-                summary_files.update(stats["summary_files"])
+                if stats["report_path"]:
+                    run_report_path = Path(stats["report_path"])
 
                 if stats["not_modified"]:
                     print(
@@ -487,9 +497,7 @@ class GitHubEventMonitor:
             "low_count": low_count,
             "repos_count": repos_count,
             "has_findings": total_written > 0,
-            "touched_dates": sorted(touched_dates),
-            "archive_files": sorted(archive_files),
-            "summary_files": sorted(summary_files),
+            "report_path": str(run_report_path) if run_report_path else "",
             "cursor_file": str(self.archiver.cursor_file),
             "rate_limit_remaining": self.client.last_rate_limit_remaining,
         }
@@ -497,9 +505,10 @@ class GitHubEventMonitor:
         if summary_json_path:
             self.archiver.write_run_summary(run_summary, summary_json_path)
 
+        report_hint = f" | 报告: {run_report_path}" if run_report_path else ""
         print(
             f"\n✅ Events 采集结束 ({stop_reason}) | 轮询 {polls_completed} 次 | "
             f"扫描 Push {total_push_scanned} 次 | 新归档 {total_written} 条 "
-            f"(高危 {high_count}, 中危 {medium_count})"
+            f"(高危 {high_count}, 中危 {medium_count}){report_hint}"
         )
         return run_summary

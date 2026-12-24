@@ -1,10 +1,10 @@
-# 定位选型：抓刚推上去的新泄露（通过 Events API 只扫 Push Diff 新增行，快、省配额，按天归档至 archives/）
+# 定位选型：抓刚推上去的新泄露（通过 Events API 只扫 Push Diff 新增行，快、省配额，按轮归档至 scan_reports/scan_event_report_*.txt）
 name: AI API Key Scanner - Events Monitor
 
 on:
   schedule:
-    # 每 15 分钟启动一轮增量窗口采集（每轮运行 8 分钟，尊重 ETag 与 X-Poll-Interval）
-    - cron: '*/15 * * * *'
+    # 每小时整点启动一轮，每轮持续运行 55 分钟，配合 concurrency 实现全天无缝接力持续采集
+    - cron: '0 * * * *'
   workflow_dispatch:
     inputs:
       event_scope:
@@ -23,15 +23,15 @@ on:
         type: string
         default: ''
       duration_minutes:
-        description: '单轮持续采集窗口时长（分钟，0 表示仅单次拉取）'
+        description: '单轮持续采集窗口时长（分钟，默认 55 分钟无缝接力；填 0 表示仅拉取 1 次）'
         required: false
         type: number
-        default: 8
+        default: 55
       max_events:
-        description: '单轮最多处理的 PushEvent 数量'
+        description: '单轮最多处理的 PushEvent 数量（0 表示不限，跑满整个采集窗口）'
         required: false
         type: number
-        default: 120
+        default: 0
       # create_issue:  # 已禁用 Issue 创建，仅做扫描与归档
       #   description: '发现新命中时是否创建/更新当日告警 Issue'
       #   required: false
@@ -43,7 +43,7 @@ on:
         type: boolean
         default: false
 
-# 并发保护：避免多个采集窗口同时修改 event_cursor.json 或当日归档文件
+# 并发保护：避免多个采集窗口同时修改 event_cursor.json
 concurrency:
   group: event-monitor
   cancel-in-progress: false
@@ -55,7 +55,7 @@ permissions:
 jobs:
   event-monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 62
 
     steps:
       - name: Checkout repository
@@ -76,21 +76,26 @@ jobs:
         env:
           PYTHONUNBUFFERED: '1'
           GITHUB_TOKEN: ${{ secrets.GH_SCAN_TOKEN }}
-          EVENT_SCOPE: ${{ github.event.inputs.event_scope || 'public' }}
-          EVENT_TARGET: ${{ github.event.inputs.event_target || '' }}
-          DURATION_MINUTES: ${{ github.event.inputs.duration_minutes || '8' }}
-          MAX_EVENTS: ${{ github.event.inputs.max_events || '120' }}
-          MASK_SECRETS_FLAG: ${{ github.event.inputs.mask_secrets || 'false' }}
+          OUTPUT_DIR: ./scan_reports
+          EVENT_SCOPE: ${{ github.event_name == 'schedule' && 'public' || inputs.event_scope }}
+          EVENT_TARGET: ${{ github.event_name == 'schedule' && '' || inputs.event_target }}
+          DURATION_MINUTES: ${{ github.event_name == 'schedule' && '55' || inputs.duration_minutes }}
+          MAX_EVENTS: ${{ github.event_name == 'schedule' && '0' || inputs.max_events }}
+          MASK_SECRETS_FLAG: ${{ github.event_name == 'schedule' && 'false' || inputs.mask_secrets }}
         run: |
           set -o pipefail
-          mkdir -p archives/events archives/summaries scan_history
+          mkdir -p scan_reports scan_history
+
+          EVENT_SCOPE="${EVENT_SCOPE:-public}"
+          DURATION_MINUTES="${DURATION_MINUTES:-55}"
+          MAX_EVENTS="${MAX_EVENTS:-0}"
 
           CMD=(
             python -u scan_github.py
             --events
             --event-scope "$EVENT_SCOPE"
             --max-events "$MAX_EVENTS"
-            --archive-dir ./archives
+            --output-dir "$OUTPUT_DIR"
             --cursor-file ./scan_history/event_cursor.json
             --summary-json .run_summary.json
           )
@@ -139,14 +144,11 @@ jobs:
               'medium_count': 0,
               'repos_count': 0,
               'has_findings': False,
-              'summary_files': [],
-              'archive_files': [],
+              'report_path': '',
               'rate_limit_remaining': '',
           }
           if summary_file.exists():
               data.update(json.loads(summary_file.read_text(encoding='utf-8')))
-
-          latest_summary = data['summary_files'][-1] if data.get('summary_files') else ''
 
           with out_path.open('a', encoding='utf-8') as f:
               f.write(f"scope={data['scope']}\n")
@@ -158,7 +160,7 @@ jobs:
               f.write(f"medium_count={int(data['medium_count'])}\n")
               f.write(f"repos_count={int(data['repos_count'])}\n")
               f.write(f"has_findings={'true' if data['has_findings'] else 'false'}\n")
-              f.write(f"latest_summary_file={latest_summary}\n")
+              f.write(f"report_path={data.get('report_path', '')}\n")
               f.write(f"rate_limit_remaining={data.get('rate_limit_remaining', '')}\n")
           PY
 
@@ -171,7 +173,7 @@ jobs:
           PUSH_SCANNED: ${{ steps.analyze.outputs.push_events_scanned }}
           TOTAL_FINDINGS: ${{ steps.analyze.outputs.total_findings }}
           RATE_REMAINING: ${{ steps.analyze.outputs.rate_limit_remaining }}
-          LATEST_SUMMARY: ${{ steps.analyze.outputs.latest_summary_file }}
+          REPORT_PATH: ${{ steps.analyze.outputs.report_path }}
         run: |
           {
             echo "# GitHub Events 增量采集归档报告"
@@ -181,57 +183,58 @@ jobs:
             echo "- 轮询次数: ${POLLS}"
             echo "- 扫描 PushEvent 数: ${PUSH_SCANNED}"
             echo "- 本轮新归档命中: ${TOTAL_FINDINGS}"
+            echo "- 本次报告: \`${REPORT_PATH:-无新命中}\`"
             echo "- 剩余 API 配额: ${RATE_REMAINING:-N/A}"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [ -n "$LATEST_SUMMARY" ] && [ -f "$LATEST_SUMMARY" ]; then
-            echo "## 当日汇总预览（${LATEST_SUMMARY}）" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$REPORT_PATH" ] && [ -f "$REPORT_PATH" ]; then
+            echo "## 本次报告预览（前 100 行）" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
-            head -n 100 "$LATEST_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+            head -n 100 "$REPORT_PATH" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload archive and log artifact
+      - name: Upload report and log artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: event-archive-${{ github.run_number }}
+          name: event-report-${{ github.run_number }}
           path: |
-            archives/
+            scan_reports/
             scan_history/event_cursor.json
             .run_summary.json
             event_monitor.log
           retention-days: 90
           if-no-files-found: ignore
 
-      - name: Commit event cursor and archives
+      - name: Commit event cursor and reports
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add scan_history/event_cursor.json || true
-          if [ -d "archives" ] && [ "$(ls -A archives 2>/dev/null)" ]; then
-            git add archives/
+          if [ -d "scan_reports" ] && [ "$(ls -A scan_reports 2>/dev/null)" ]; then
+            git add scan_reports/
           fi
 
           if git diff --cached --quiet; then
-            echo "没有新的游标或归档变更需要提交"
+            echo "没有新的游标或报告变更需要提交"
             exit 0
           fi
 
-          git commit -m "chore(events): 更新事件游标与每日归档汇总 [skip ci]"
+          git commit -m "chore(events): 更新事件游标与推送扫描报告 [skip ci]"
           git pull --rebase origin "${GITHUB_REF_NAME:-main}" || {
-            echo "Rebase 冲突，放弃变基并保留当前采集归档"
+            echo "Rebase 冲突，放弃变基并保留当前采集报告"
             git rebase --abort || true
             git pull --no-rebase -X ours origin "${GITHUB_REF_NAME:-main}"
           }
 
           if ! git push; then
-            echo "推送被远端拒绝（可能仓库开启了 GitHub Push Protection）。归档文件已保存至 Artifact。"
+            echo "推送被远端拒绝（可能仓库开启了 GitHub Push Protection）。报告已保存至 Artifact。"
           else
-            echo "已提交并推送事件游标与归档"
+            echo "已提交并推送事件游标与推送扫描报告"
           fi
 
       # 已禁用 Issue 创建：仅做扫描与归档，不创建或上报任何 Issue

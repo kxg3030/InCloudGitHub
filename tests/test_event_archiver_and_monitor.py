@@ -1,8 +1,9 @@
-"""EventArchiver 与 GitHubEventMonitor 端到端集成测试（幂等归档、跨日分片、断点续采、持续轮询）。"""
+"""EventArchiver 与 GitHubEventMonitor 端到端集成测试（统一 scan_reports/scan_event_report_*.txt、幂等去重、断点续采）。"""
 import json
 import re
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -15,6 +16,7 @@ from github_events import GitHubAuthError, GitHubEventsClient
 SYNTHETIC_KEY_1 = "sk-proj-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz01234567"
 SYNTHETIC_KEY_2 = "AIzaSyAbCdEf0123456789_GhIjKlMnOpQrStUv"
 UNICODE_ICON_RE = re.compile(r"[\u2500-\u257F\u2600-\u27BF\U0001F300-\U0001FAFF]")
+EVENT_REPORT_NAME_RE = re.compile(r"^scan_event_report_\d{8}_\d{6}\.txt$")
 
 
 def _make_response(status_code=200, json_data=None, headers=None, text=""):
@@ -50,52 +52,71 @@ class TestEventArchiver(unittest.TestCase):
             pattern="sk-proj-...",
         )
 
-    def test_idempotent_daily_sharding_and_summary_rebuild(self):
-        """跨 UTC 午夜按日分片归档、重跑幂等不重复、每日纯文本汇总与 scan_reports 格式统一且不脱敏。"""
+    def test_writes_scan_event_report_in_unified_format_and_deduplicates_idempotently(self):
+        """输出到 scan_reports/scan_event_report_*.txt，格式与全仓报告统一且跨次幂等去重。"""
         with tempfile.TemporaryDirectory() as tmpdir:
+            reports_dir = Path(tmpdir) / "scan_reports"
             archiver = EventArchiver(
-                archive_dir=str(Path(tmpdir) / "archives"),
-                cursor_file=str(Path(tmpdir) / "cursor.json"),
+                output_dir=str(reports_dir),
+                cursor_file=str(Path(tmpdir) / "event_cursor.json"),
             )
+            cursor = archiver.load_cursor("public")
+            accumulated = []
+            start_dt = datetime(2026, 12, 24, 9, 0, 0)
+
             f1 = self._sample_finding("e1", "2026-12-23T23:59:50Z", SYNTHETIC_KEY_1, 10)
             f2 = self._sample_finding("e2", "2026-12-24T00:00:10Z", SYNTHETIC_KEY_2, 20)
 
-            res1 = archiver.archive_findings([f1, f2])
+            res1 = archiver.archive_findings(
+                [f1, f2],
+                cursor=cursor,
+                accumulated_findings=accumulated,
+                scan_start_time=start_dt,
+            )
             self.assertEqual(res1.written_count, 2)
             self.assertEqual(res1.skipped_duplicates, 0)
-            self.assertEqual(res1.touched_dates, ["2026-12-23", "2026-12-24"])
+            self.assertIsNotNone(res1.report_path)
+
+            report_file = Path(res1.report_path)
+            self.assertEqual(report_file.parent, reports_dir)
+            self.assertRegex(report_file.name, EVENT_REPORT_NAME_RE)
 
             # 重跑相同记录，应 100% 幂等去重
-            res2 = archiver.archive_findings([f1, f2])
+            res2 = archiver.archive_findings(
+                [f1, f2],
+                cursor=cursor,
+                accumulated_findings=accumulated,
+                scan_start_time=start_dt,
+                report_path=report_file,
+            )
             self.assertEqual(res2.written_count, 0)
             self.assertEqual(res2.skipped_duplicates, 2)
 
-            day1_jsonl = (Path(tmpdir) / "archives/events/2026-12-23.jsonl").read_text(encoding="utf-8").splitlines()
-            day2_jsonl = (Path(tmpdir) / "archives/events/2026-12-24.jsonl").read_text(encoding="utf-8").splitlines()
-            self.assertEqual(len(day1_jsonl), 1)
-            self.assertEqual(len(day2_jsonl), 1)
-            self.assertEqual(json.loads(day1_jsonl[0])["secret"], SYNTHETIC_KEY_1)
+            content = report_file.read_text(encoding="utf-8")
+            self.assertIsNone(UNICODE_ICON_RE.search(content))
+            self.assertIn("扫描类型: events:public", content)
+            self.assertIn("命中数: 2 | 涉及仓库: 1", content)
+            self.assertIn("[1]", content)
+            self.assertIn("时间: 2026-12-23T23:59:50Z", content)
+            self.assertIn("仓库地址: https://github.com/acme/demo", content)
+            self.assertIn("文件路径: app.py:10", content)
+            self.assertIn("匹配规则: OpenAI Project API Key (sk-proj-...)", content)
+            self.assertIn(f'代码片段: OPENAI_API_KEY = "{SYNTHETIC_KEY_1}"', content)
+            self.assertIn("[2]", content)
+            self.assertIn(SYNTHETIC_KEY_2, content)
 
-            day1_txt = (Path(tmpdir) / "archives/summaries/2026-12-23.txt").read_text(encoding="utf-8")
-            self.assertIsNone(UNICODE_ICON_RE.search(day1_txt))
-            self.assertIn("[1]", day1_txt)
-            self.assertIn("时间: 2026-12-23T23:59:50Z", day1_txt)
-            self.assertIn("仓库地址: https://github.com/acme/demo", day1_txt)
-            self.assertIn("文件路径: app.py:10", day1_txt)
-            self.assertIn("匹配规则: OpenAI Project API Key (sk-proj-...)", day1_txt)
-            self.assertIn(f'代码片段: OPENAI_API_KEY = "{SYNTHETIC_KEY_1}"', day1_txt)
-            self.assertIn("命中数: 1", day1_txt)
-
-    def test_cursor_bounds_processed_ids_and_isolates_scopes(self):
+    def test_cursor_bounds_ids_and_isolates_scopes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             archiver = EventArchiver(
-                archive_dir=str(Path(tmpdir) / "archives"),
+                output_dir=str(Path(tmpdir) / "scan_reports"),
                 cursor_file=str(Path(tmpdir) / "cursor.json"),
                 max_cursor_ids=100,
+                max_finding_ids=500,
             )
             c_pub = archiver.load_cursor("public")
             c_pub.etag = '"etag-pub"'
             c_pub.processed_event_ids = [str(i) for i in range(150)]
+            c_pub.archived_finding_ids = [f"f{i}" for i in range(600)]
             archiver.save_cursor(c_pub)
 
             c_org = archiver.load_cursor("org:acme")
@@ -106,24 +127,22 @@ class TestEventArchiver(unittest.TestCase):
             reloaded_org = archiver.load_cursor("org:acme")
             self.assertEqual(len(reloaded_pub.processed_event_ids), 100)
             self.assertEqual(reloaded_pub.processed_event_ids[0], "50")
+            self.assertEqual(len(reloaded_pub.archived_finding_ids), 500)
+            self.assertEqual(reloaded_pub.archived_finding_ids[0], "f100")
             self.assertEqual(reloaded_org.etag, '"etag-org"')
 
 
 class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
-    def test_window_polling_archives_findings_sends_etag_and_dedups_on_restart(self):
-        """端到端：两轮窗口采集（第 1 轮命中归档，第 2 轮 ETag 304 退出）+ 重启后游标断点续采。"""
+    def test_window_polling_saves_event_report_in_scan_reports_and_skips_empty_on_restart(self):
+        """端到端：两轮窗口采集输出 scan_reports/scan_event_report_*.txt；重启无新命中不生成空文件。"""
         with tempfile.TemporaryDirectory() as tmpdir:
-            archive_dir = str(Path(tmpdir) / "archives")
+            reports_dir = str(Path(tmpdir) / "scan_reports")
             cursor_file = str(Path(tmpdir) / "event_cursor.json")
             summary_json = str(Path(tmpdir) / "run_summary.json")
 
             mock_session = MagicMock()
             mock_session.headers = {}
 
-            # 第 1 轮：page 1 返回 1 条有效 PushEvent + 1 条删分支 + 1 条 WatchEvent；
-            # 接着 compare API 返回含敏感密钥的 diff；然后 page 2 返回空列表（因为 page 1 有事件且未遇旧游标）；
-            # Wait：事件条数=3 < per_page，客户端仍会按 max_pages 查，除非我们传 max_pages=1。
-            # 这里用 max_pages=1 模拟精准单页多轮轮询，并在第 2 轮返回 304。
             events_page_1 = [
                 {
                     "id": "9003",
@@ -161,19 +180,16 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
             }
 
             mock_session.get.side_effect = [
-                # 第 1 轮 fetch_events_page
                 _make_response(
                     200,
                     json_data=events_page_1,
                     headers={"ETag": '"etag-r1"', "X-Poll-Interval": "60", "X-RateLimit-Remaining": "4950"},
                 ),
-                # 第 1 轮 compare API (针对 event 9001)
                 _make_response(
                     200,
                     json_data=compare_resp,
                     headers={"X-RateLimit-Remaining": "4949"},
                 ),
-                # 第 2 轮 fetch_events_page -> 304
                 _make_response(
                     304,
                     headers={"ETag": '"etag-r1"', "X-Poll-Interval": "60", "X-RateLimit-Remaining": "4949"},
@@ -188,7 +204,7 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
             def fake_sleep(seconds):
                 clock[0] += seconds
 
-            archiver = EventArchiver(archive_dir=archive_dir, cursor_file=cursor_file)
+            archiver = EventArchiver(output_dir=reports_dir, cursor_file=cursor_file)
             client = GitHubEventsClient(token="tok", session=mock_session)
             monitor = GitHubEventMonitor(
                 client=client,
@@ -199,7 +215,6 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
                 monotonic_fn=fake_monotonic,
             )
 
-            # 窗口设为 1.5 分钟（90 秒）：第 1 轮在 t=0s 执行并 sleep 60s -> t=60s 第 2 轮 304 -> 剩余 30s < 60s 安全结束
             summary = monitor.run(
                 duration_minutes=1.5,
                 max_pages=1,
@@ -212,7 +227,6 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
             self.assertEqual(summary["push_events_skipped"], 1)
             self.assertEqual(summary["total_findings"], 1)
             self.assertEqual(summary["high_count"], 1)
-            self.assertEqual(summary["medium_count"], 0)
             self.assertTrue(summary["has_findings"])
             self.assertEqual(summary["stop_reason"], "window_elapsed")
 
@@ -220,16 +234,15 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
             third_call_kwargs = mock_session.get.call_args_list[2][1]
             self.assertEqual(third_call_kwargs["headers"]["If-None-Match"], '"etag-r1"')
 
-            # 验证落盘文件均存在且原文未脱敏
-            jsonl_path = Path(archive_dir) / "events/2026-12-24.jsonl"
-            txt_path = Path(archive_dir) / "summaries/2026-12-24.txt"
-            self.assertTrue(jsonl_path.exists())
-            self.assertTrue(txt_path.exists())
-            self.assertIn(SYNTHETIC_KEY_1, jsonl_path.read_text(encoding="utf-8"))
-            self.assertIn(SYNTHETIC_KEY_1, txt_path.read_text(encoding="utf-8"))
-            self.assertEqual(json.loads(Path(summary_json).read_text(encoding="utf-8"))["total_findings"], 1)
+            # 验证生成在 scan_reports/scan_event_report_*.txt 且原文未脱敏
+            report_file = Path(summary["report_path"])
+            self.assertTrue(report_file.exists())
+            self.assertEqual(report_file.parent, Path(reports_dir))
+            self.assertRegex(report_file.name, EVENT_REPORT_NAME_RE)
+            self.assertIn(SYNTHETIC_KEY_1, report_file.read_text(encoding="utf-8"))
+            self.assertEqual(json.loads(Path(summary_json).read_text(encoding="utf-8"))["report_path"], str(report_file))
 
-            # 重启一个新 monitor，再次收到相同事件 9001/9002，不应重复调用 compare API
+            # 重启新 monitor，再次收到相同事件：不重调 compare 且不生成多余的空报告文件
             mock_session_2 = MagicMock()
             mock_session_2.headers = {}
             mock_session_2.get.return_value = _make_response(
@@ -239,14 +252,89 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
             )
             monitor2 = GitHubEventMonitor(
                 client=GitHubEventsClient(token="tok", session=mock_session_2),
-                archiver=EventArchiver(archive_dir=archive_dir, cursor_file=cursor_file),
+                archiver=EventArchiver(output_dir=reports_dir, cursor_file=cursor_file),
                 scope="public",
             )
             summary2 = monitor2.run(once=True, max_pages=1, install_signal_handlers=False)
             self.assertEqual(summary2["push_events_scanned"], 0)
             self.assertEqual(summary2["total_findings"], 0)
-            # 仅调用了 1 次 /events，没有重调 compare API
+            self.assertEqual(summary2["report_path"], "")
             self.assertEqual(mock_session_2.get.call_count, 1)
+            self.assertEqual(len(list(Path(reports_dir).glob("scan_event_report_*.txt"))), 1)
+
+    def test_inner_poll_stops_immediately_when_deadline_reached_and_saves_progress(self):
+        """单轮内处理大量 PushEvent 期间触发窗口截止时，应立即停止并落盘已完成部分。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            reports_dir = str(Path(tmpdir) / "scan_reports")
+            cursor_file = str(Path(tmpdir) / "event_cursor.json")
+
+            events = [
+                {
+                    "id": "9102",
+                    "type": "PushEvent",
+                    "actor": {"login": "bob"},
+                    "repo": {"name": "acme/repo2"},
+                    "created_at": "2026-12-24T09:01:00Z",
+                    "payload": {"before": "1" * 40, "head": "2" * 40, "ref": "refs/heads/main"},
+                },
+                {
+                    "id": "9101",
+                    "type": "PushEvent",
+                    "actor": {"login": "alice"},
+                    "repo": {"name": "acme/repo1"},
+                    "created_at": "2026-12-24T09:00:00Z",
+                    "payload": {"before": "3" * 40, "head": "4" * 40, "ref": "refs/heads/main"},
+                },
+            ]
+            compare_resp = {
+                "commits": [{"sha": "4" * 40, "commit": {"message": "add"}}],
+                "files": [
+                    {
+                        "filename": "app.py",
+                        "status": "added",
+                        "patch": f'@@ -0,0 +1,1 @@\n+OPENAI_API_KEY = "{SYNTHETIC_KEY_1}"',
+                    }
+                ],
+            }
+
+            clock = [0.0]
+
+            def fake_get(url, *args, **kwargs):
+                if "/events" in url:
+                    return _make_response(
+                        200,
+                        json_data=events,
+                        headers={"ETag": '"e1"', "X-Poll-Interval": "60", "X-RateLimit-Remaining": "4900"},
+                    )
+                clock[0] += 65.0
+                return _make_response(
+                    200,
+                    json_data=compare_resp,
+                    headers={"X-RateLimit-Remaining": "4899"},
+                )
+
+            mock_session = MagicMock()
+            mock_session.headers = {}
+            mock_session.get.side_effect = fake_get
+
+            monitor = GitHubEventMonitor(
+                client=GitHubEventsClient(token="tok", session=mock_session),
+                archiver=EventArchiver(output_dir=reports_dir, cursor_file=cursor_file),
+                monotonic_fn=lambda: clock[0],
+                sleep_fn=lambda s: None,
+            )
+            summary = monitor.run(
+                duration_minutes=1.0,
+                max_events=0,
+                max_pages=1,
+                install_signal_handlers=False,
+            )
+            self.assertEqual(summary["push_events_scanned"], 1)
+            self.assertEqual(summary["total_findings"], 1)
+            self.assertEqual(summary["stop_reason"], "window_elapsed")
+            self.assertTrue(Path(summary["report_path"]).exists())
+            cursor = EventArchiver(output_dir=reports_dir, cursor_file=cursor_file).load_cursor("public")
+            self.assertEqual(cursor.processed_event_ids, ["9101"])
 
     def test_auth_error_propagates_immediately(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -256,7 +344,7 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
             monitor = GitHubEventMonitor(
                 client=GitHubEventsClient(token="bad", session=mock_session),
                 archiver=EventArchiver(
-                    archive_dir=str(Path(tmpdir) / "a"),
+                    output_dir=str(Path(tmpdir) / "scan_reports"),
                     cursor_file=str(Path(tmpdir) / "c.json"),
                 ),
             )

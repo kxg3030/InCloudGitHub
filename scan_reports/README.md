@@ -7,9 +7,8 @@
 ## 报告命名规范
 
 报告文件采用以下命名格式：
-`scan_report_YYYYMMDD_HHMMSS.txt`
-
-示例：`scan_report_20251009_143000.txt`
+- 全仓扫描：`scan_resp_report_YYYYMMDD_HHMMSS.txt`（示例：`scan_resp_report_20261224_143000.txt`）
+- Events 监测：`scan_event_report_YYYYMMDD_HHMMSS.txt`（示例：`scan_event_report_20261224_143000.txt`）
 
 ## 报告保留策略
 

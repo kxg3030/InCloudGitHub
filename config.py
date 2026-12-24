@@ -21,7 +21,7 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
 # 扫描与输出配置
 SCAN_INTERVAL_HOURS = int(os.getenv("SCAN_INTERVAL_HOURS", 24))
 OUTPUT_DIR = os.getenv("OUTPUT_DIR", "./scan_reports")
-ARCHIVE_DIR = os.getenv("ARCHIVE_DIR", "./archives")
+ARCHIVE_DIR = os.getenv("ARCHIVE_DIR", OUTPUT_DIR)
 EVENT_CURSOR_FILE = os.getenv("EVENT_CURSOR_FILE", "./scan_history/event_cursor.json")
 
 # 默认不做脱敏（保留可选开关用于需要脱敏的场景）
@@ -39,6 +39,7 @@ EVENT_HTTP_READ_TIMEOUT = float(os.getenv("EVENT_HTTP_READ_TIMEOUT", 30.0))
 EVENT_MIN_RATE_LIMIT_REMAINING = int(os.getenv("EVENT_MIN_RATE_LIMIT_REMAINING", 50))
 EVENT_MAX_RATE_LIMIT_WAIT_SECONDS = int(os.getenv("EVENT_MAX_RATE_LIMIT_WAIT_SECONDS", 300))
 EVENT_CURSOR_MAX_IDS = int(os.getenv("EVENT_CURSOR_MAX_IDS", 2000))
+EVENT_CURSOR_MAX_FINDING_IDS = int(os.getenv("EVENT_CURSOR_MAX_FINDING_IDS", 10000))
 EVENT_PER_PAGE = int(os.getenv("EVENT_PER_PAGE", 100))
 
 # AI 相关的敏感信息模式（越具体的前缀越靠前，环境变量赋值使用捕获组提取纯密钥值）

@@ -142,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--archive-dir",
         type=str,
         default=None,
-        help=f"事件归档输出目录（默认: {ARCHIVE_DIR}）",
+        help="事件报告输出目录（--output-dir 的兼容别名，默认: ./scan_reports）",
     )
     events_group.add_argument(
         "--cursor-file",
@@ -162,7 +162,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=str,
         default=None,
-        help="全仓扫描报告输出目录（默认: ./scan_reports）",
+        help="报告输出目录（全仓与 Events 模式统一默认: ./scan_reports）",
     )
     common_group.add_argument(
         "--summary-json",
@@ -204,8 +204,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
 
         try:
+            resolved_out_dir = args.output_dir or args.archive_dir
             archiver = EventArchiver(
-                archive_dir=args.archive_dir,
+                output_dir=resolved_out_dir,
                 cursor_file=args.cursor_file,
             )
             with GitHubEventsClient(token=token) as client:

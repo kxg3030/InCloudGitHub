@@ -162,6 +162,7 @@ class EventCursorState:
     etag: Optional[str] = None
     last_event_id: Optional[str] = None
     processed_event_ids: List[str] = field(default_factory=list)
+    archived_finding_ids: List[str] = field(default_factory=list)
     total_events_seen: int = 0
     total_push_events_scanned: int = 0
     total_findings_archived: int = 0
@@ -173,6 +174,7 @@ class EventCursorState:
             "etag": self.etag,
             "last_event_id": self.last_event_id,
             "processed_event_ids": list(self.processed_event_ids),
+            "archived_finding_ids": list(self.archived_finding_ids),
             "total_events_seen": self.total_events_seen,
             "total_push_events_scanned": self.total_push_events_scanned,
             "total_findings_archived": self.total_findings_archived,
@@ -189,11 +191,18 @@ class EventCursorState:
             if isinstance(raw_ids, list)
             else []
         )
+        raw_finding_ids = data.get("archived_finding_ids")
+        archived_finding_ids = (
+            [str(item) for item in raw_finding_ids if item is not None]
+            if isinstance(raw_finding_ids, list)
+            else []
+        )
         return cls(
             scope_key=scope_key,
             etag=str(data["etag"]) if data.get("etag") else None,
             last_event_id=str(data["last_event_id"]) if data.get("last_event_id") else None,
             processed_event_ids=processed_ids,
+            archived_finding_ids=archived_finding_ids,
             total_events_seen=int(data.get("total_events_seen", 0)),
             total_push_events_scanned=int(data.get("total_push_events_scanned", 0)),
             total_findings_archived=int(data.get("total_findings_archived", 0)),
