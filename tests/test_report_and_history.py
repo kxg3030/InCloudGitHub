@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from github_scanner import (
+    CoreRateLimitExceededError,
     GitHubScanner,
     GithubException,
     build_recent_repo_query,
@@ -294,6 +295,76 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
         info = scanner.get_rate_limit_info(bucket="code_search")
         self.assertEqual(info["limit"], 10)
         self.assertEqual(info["remaining"], 0)
+
+    def test_full_scan_stops_early_on_low_core_quota_without_marking_unscanned_repos(self):
+        """Core 配额 < 50 时提前安全落盘已扫报告，且不把剩余未扫仓库误写入 scanned_repos.json。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            reports_dir = Path(tmpdir) / "scan_reports"
+            history_file = Path(tmpdir) / "scanned_repos.json"
+
+            fake_gh = MagicMock()
+            fake_gh.search_ai_repos.return_value = [
+                {"full_name": "acme/repo1", "url": "https://github.com/acme/repo1"},
+                {"full_name": "acme/repo2", "url": "https://github.com/acme/repo2"},
+            ]
+            # 第 1 个仓扫前和扫中配额充足，扫完后进入第 2 个仓前配额降到 30 (< 50)
+            fake_gh.is_core_rate_limit_low.side_effect = [
+                (False, 500),  # repo1 扫前
+                (False, 498),  # repo1 file1 读前
+                (True, 30),    # repo2 扫前 -> 触发提前安全收尾
+            ]
+            fake_gh.get_repo_files.return_value = [{"path": "a.py", "name": "a.py"}]
+            fake_gh.get_file_content.return_value = f'OPENAI_API_KEY = "{SYNTHETIC_KEY}"\n'
+
+            history = ScanHistory(str(history_file))
+            with patch("scanner.GitHubScanner", return_value=fake_gh), patch(
+                "scanner.ScanHistory", return_value=history
+            ):
+                cloud = CloudScanner("tok", output_dir=str(reports_dir))
+                report_path = cloud.scan_ai_projects(max_repos=2)
+
+            text = Path(report_path).read_text(encoding="utf-8")
+            self.assertIn("命中数: 1 | 涉及仓库: 1", text)
+            self.assertIn(SYNTHETIC_KEY, text)
+            # repo1 已扫完应入历史，repo2 未扫完绝不能误标为已扫描
+            self.assertTrue(history.is_scanned("acme/repo1"))
+            self.assertFalse(history.is_scanned("acme/repo2"))
+
+    def test_mid_repo_core_rate_limit_preserves_partial_findings_and_leaves_repo_unmarked(self):
+        """单仓扫描中途 403 限流时：保留前半段已命中的密钥并落盘，同时不把半途中断的仓库标为已扫描。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            reports_dir = Path(tmpdir) / "scan_reports"
+            history_file = Path(tmpdir) / "scanned_repos.json"
+
+            fake_gh = MagicMock()
+            fake_gh.search_ai_repos.return_value = [
+                {"full_name": "acme/big-repo", "url": "https://github.com/acme/big-repo"},
+                {"full_name": "acme/next-repo", "url": "https://github.com/acme/next-repo"},
+            ]
+            fake_gh.is_core_rate_limit_low.return_value = (False, 100)
+            fake_gh.get_repo_files.return_value = [
+                {"path": "first.py", "name": "first.py"},
+                {"path": "second.py", "name": "second.py"},
+            ]
+            # 第 1 个文件命中，第 2 个文件突然 403 限流
+            fake_gh.get_file_content.side_effect = [
+                f'OPENAI_API_KEY = "{SYNTHETIC_KEY}"\n',
+                CoreRateLimitExceededError("403 rate limit exceeded", remaining=0),
+            ]
+
+            history = ScanHistory(str(history_file))
+            with patch("scanner.GitHubScanner", return_value=fake_gh), patch(
+                "scanner.ScanHistory", return_value=history
+            ):
+                cloud = CloudScanner("tok", output_dir=str(reports_dir))
+                report_path = cloud.scan_ai_projects(max_repos=2)
+
+            text = Path(report_path).read_text(encoding="utf-8")
+            self.assertIn("命中数: 1 | 涉及仓库: 1", text)
+            self.assertIn(SYNTHETIC_KEY, text)
+            # 两个未完整扫完的仓库都保留为未扫描，留待下轮继续
+            self.assertFalse(history.is_scanned("acme/big-repo"))
+            self.assertFalse(history.is_scanned("acme/next-repo"))
 
     def test_scan_history_can_read_existing_repo_history_readonly(self):
         existing = Path("scan_history/scanned_repos.json")

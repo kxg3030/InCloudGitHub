@@ -4,13 +4,14 @@ GitHub 仓库扫描模块（全仓扫描模式）
 import math
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from config import (
     AI_REPO_SEARCH_QUERIES,
     AI_SEARCH_KEYWORDS,
     AUTO_DISCOVERY_MODE,
     CODE_SEARCH_DELAY_SECONDS,
+    CORE_MIN_RATE_LIMIT_REMAINING,
     EXCLUDED_DIRS,
     GITHUB_TOKEN,
     MAX_CODE_SEARCH_ITEMS_PER_KEYWORD,
@@ -34,6 +35,15 @@ except ImportError:  # 允许仅使用 --events 或浅克隆模式时在无 PyGi
             self.data = data
             self.headers = headers or {}
             super().__init__(f"GithubException({status}, {data})")
+
+
+class CoreRateLimitExceededError(RuntimeError):
+    """GitHub Core API 配额不足或耗尽（403/429），触发提前安全收尾而不误标剩余仓库。"""
+
+    def __init__(self, message: str, remaining: Optional[int] = None, partial_findings: Optional[List[Dict]] = None):
+        self.remaining = remaining
+        self.partial_findings: List[Dict] = list(partial_findings or [])
+        super().__init__(message)
 
 
 def build_recent_repo_query(keyword: str, since_utc: datetime) -> str:
@@ -164,6 +174,26 @@ class GitHubScanner:
             repo = self.github.get_repo(repo_full_name)
             self._repo_cache[repo_full_name] = repo
         return repo
+
+    def is_core_rate_limit_low(
+        self,
+        min_remaining: int = CORE_MIN_RATE_LIMIT_REMAINING,
+    ) -> Tuple[bool, Optional[int]]:
+        """
+        零额外请求检查 Core API 剩余配额（读取 PyGithub 响应头缓存属性 rate_limiting）。
+        当 remaining < min_remaining 时返回 (True, remaining)。
+        """
+        rate_tuple = getattr(self.github, "rate_limiting", None)
+        if (
+            isinstance(rate_tuple, tuple)
+            and len(rate_tuple) == 2
+            and isinstance(rate_tuple[0], int)
+            and isinstance(rate_tuple[1], int)
+            and rate_tuple[1] > 0
+        ):
+            remaining = rate_tuple[0]
+            return remaining < min_remaining, remaining
+        return False, None
 
     def get_rate_limit_info(self, bucket: str = "core") -> Dict:
         """
@@ -496,6 +526,8 @@ class GitHubScanner:
         try:
             repo = self._get_repo(repo_full_name)
         except GithubException as e:
+            if is_github_rate_limit_error(e):
+                raise CoreRateLimitExceededError(f"获取仓库元数据触发 Core 限流: {e}", remaining=0) from e
             if e.status == 403:
                 log_skip("  -> 无权访问 (403 Forbidden)")
             else:
@@ -525,6 +557,8 @@ class GitHubScanner:
                         )
                     return files
             except GithubException as e:
+                if is_github_rate_limit_error(e):
+                    raise CoreRateLimitExceededError(f"获取仓库文件树触发 Core 限流: {e}", remaining=0) from e
                 # 空仓库 (409) 或无权访问 (403/404) 直接返回，其他情况降级递归
                 if e.status in (403, 404, 409):
                     log_skip(f"  -> 跳过仓库文件树 ({e.status})")
@@ -559,6 +593,8 @@ class GitHubScanner:
                     )
             return files
         except GithubException as e:
+            if is_github_rate_limit_error(e):
+                raise CoreRateLimitExceededError(f"递归列出文件触发 Core 限流: {e}", remaining=0) from e
             if e.status == 403:
                 log_skip("  -> 无权访问 (403 Forbidden)")
             else:
@@ -580,6 +616,11 @@ class GitHubScanner:
             except (UnicodeDecodeError, AssertionError):
                 return None
         except GithubException as e:
+            if is_github_rate_limit_error(e):
+                raise CoreRateLimitExceededError(
+                    f"读取文件 {repo_full_name}/{file_path} 触发 Core 限流: {e}",
+                    remaining=0,
+                ) from e
             if e.status not in (403, 404):
                 log_warn(f"读取文件失败 {repo_full_name}/{file_path}: {e}")
             return None

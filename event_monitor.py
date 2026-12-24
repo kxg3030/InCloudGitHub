@@ -20,6 +20,7 @@ from config import (
 from console_logger import (
     log_done,
     log_hit,
+    log_hit_detail,
     log_idle,
     log_info,
     log_poll,
@@ -36,6 +37,7 @@ from event_models import (
     utc_now_iso,
 )
 from github_events import GitHubAuthError, GitHubEventsClient, GitHubEventsError
+from report_generator import ReportGenerator
 from secret_detector import SecretDetector
 
 
@@ -293,6 +295,15 @@ class GitHubEventMonitor:
                     f"  -> [{push_event.repo_name}] event={push_event.event_id} "
                     f"head={push_event.head[:8]} 命中 {len(findings)} 条敏感信息"
                 )
+                for item in findings:
+                    loc = f"{item.file_path}:{item.line_number}" if item.line_number else item.file_path
+                    rule_desc = (
+                        ReportGenerator.explain_pattern(item.pattern)
+                        if item.pattern
+                        else item.secret_type
+                    )
+                    masked_key = self._mask_value(item.secret)
+                    log_hit_detail(item.repo_url, loc, rule_desc, masked_key)
                 batch_findings.extend(findings)
 
         if batch_findings:
@@ -449,14 +460,19 @@ class GitHubEventMonitor:
                     break
 
                 if stats["rate_limited"]:
+                    # 定时窗口模式（如 GitHub Actions）触达低配额/限流后立刻安全收尾，
+                    # 立即把已扫描归档推送回仓库，避免原地干等 300s；本地 --continuous 模式则休眠等待恢复
+                    if deadline is not None and not continuous:
+                        log_wait(
+                            f"窗口模式触达速率限制 (剩余配额: {stats['rate_limit_remaining']})，"
+                            "立即结束本轮并保存已扫报告（下个整点自动接力）"
+                        )
+                        stop_reason = "rate_limited_window_exit"
+                        break
                     wait_sec = self._compute_rate_limit_sleep(
                         stats["rate_limit_reset"],
                         stats["retry_after"],
                     )
-                    if deadline is not None and self._monotonic() + wait_sec >= deadline:
-                        log_warn(f"触发速率限制，剩余窗口不足等待 {wait_sec:.0f}s，提前安全结束本轮")
-                        stop_reason = "rate_limited_window_exit"
-                        break
                     log_wait(f"触发速率限制，休眠 {wait_sec:.0f} 秒后继续...")
                     self._sleep(wait_sec)
                     continue

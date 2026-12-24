@@ -12,6 +12,9 @@ from typing import Optional
 
 ANSI_GREEN = "\033[1;32m"
 ANSI_RESET = "\033[0m"
+# "[HH:MM:SS] [TAG  ] " 共 19 列 + "     " 5 列（与 "  -> " 对齐）= 24 列
+_HIT_DETAIL_PREFIX = "     "
+_HIT_CONTINUATION_INDENT = " " * (19 + len(_HIT_DETAIL_PREFIX))
 
 
 def should_use_color() -> bool:
@@ -62,6 +65,34 @@ def log_scan(message: str):
 
 def log_hit(message: str):
     emit_log("HIT", message, highlight_green=True)
+
+
+def format_hit_detail_lines(
+    repo_url: str,
+    location: str,
+    rule_desc: str,
+    masked_key: str,
+    use_color: Optional[bool] = None,
+    now: Optional[datetime] = None,
+) -> tuple:
+    """生成两行严格左对齐的 [HIT] 明细（第 2 行脱敏密钥与第 1 行 URL 起始列对齐）。"""
+    color_enabled = should_use_color() if use_color is None else use_color
+    line1 = format_log(
+        "HIT",
+        f"{_HIT_DETAIL_PREFIX}{repo_url} | {location} | {rule_desc}",
+        highlight_green=True,
+        use_color=color_enabled,
+        now=now,
+    )
+    line2_plain = f"{_HIT_CONTINUATION_INDENT}{masked_key}"
+    line2 = f"{ANSI_GREEN}{line2_plain}{ANSI_RESET}" if color_enabled else line2_plain
+    return line1, line2
+
+
+def log_hit_detail(repo_url: str, location: str, rule_desc: str, masked_key: str):
+    line1, line2 = format_hit_detail_lines(repo_url, location, rule_desc, masked_key)
+    print(line1)
+    print(line2)
 
 
 def log_ok(message: str):

@@ -1,8 +1,10 @@
 """EventArchiver 与 GitHubEventMonitor 端到端集成测试（统一 scan_reports/scan_event_report_*.txt、幂等去重、断点续采）。"""
+import io
 import json
 import re
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -215,12 +217,23 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
                 monotonic_fn=fake_monotonic,
             )
 
-            summary = monitor.run(
-                duration_minutes=1.5,
-                max_pages=1,
-                summary_json_path=summary_json,
-                install_signal_handlers=False,
+            stdout_buf = io.StringIO()
+            with redirect_stdout(stdout_buf):
+                summary = monitor.run(
+                    duration_minutes=1.5,
+                    max_pages=1,
+                    summary_json_path=summary_json,
+                    install_signal_handlers=False,
+                )
+
+            log_output = stdout_buf.getvalue()
+            # 实时 [HIT] 日志按两行对齐输出：第 1 行 仓库地址 | 文件路径:行号 | 匹配规则，第 2 行 24 格缩进脱敏密钥，不打印明文
+            self.assertIn(
+                "https://github.com/acme/ai-app | client.py:2 | OpenAI Project API Key (sk-proj-...)",
+                log_output,
             )
+            self.assertIn(f"\n{' ' * 24}sk-p", log_output)
+            self.assertNotIn(SYNTHETIC_KEY_1, log_output)
 
             self.assertEqual(summary["polls_completed"], 2)
             self.assertEqual(summary["push_events_scanned"], 1)
@@ -335,6 +348,77 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
             self.assertTrue(Path(summary["report_path"]).exists())
             cursor = EventArchiver(output_dir=reports_dir, cursor_file=cursor_file).load_cursor("public")
             self.assertEqual(cursor.processed_event_ids, ["9101"])
+
+    def test_window_mode_exits_immediately_on_low_quota_without_sleeping_300s(self):
+        """定时窗口模式剩余配额 < 50 时不原地干等 300s，立即安全退出并保留已扫报告。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            reports_dir = str(Path(tmpdir) / "scan_reports")
+            cursor_file = str(Path(tmpdir) / "event_cursor.json")
+
+            events = [
+                {
+                    "id": "9202",
+                    "type": "PushEvent",
+                    "actor": {"login": "bob"},
+                    "repo": {"name": "acme/repo2"},
+                    "created_at": "2026-12-24T09:01:00Z",
+                    "payload": {"before": "1" * 40, "head": "2" * 40, "ref": "refs/heads/main"},
+                },
+                {
+                    "id": "9201",
+                    "type": "PushEvent",
+                    "actor": {"login": "alice"},
+                    "repo": {"name": "acme/repo1"},
+                    "created_at": "2026-12-24T09:00:00Z",
+                    "payload": {"before": "3" * 40, "head": "4" * 40, "ref": "refs/heads/main"},
+                },
+            ]
+            compare_resp = {
+                "commits": [{"sha": "4" * 40, "commit": {"message": "add"}}],
+                "files": [
+                    {
+                        "filename": "app.py",
+                        "status": "added",
+                        "patch": f'@@ -0,0 +1,1 @@\n+OPENAI_API_KEY = "{SYNTHETIC_KEY_1}"',
+                    }
+                ],
+            }
+
+            mock_session = MagicMock()
+            mock_session.headers = {}
+            mock_session.get.side_effect = [
+                _make_response(
+                    200,
+                    json_data=events,
+                    headers={"ETag": '"e1"', "X-Poll-Interval": "60", "X-RateLimit-Remaining": "50"},
+                ),
+                # 扫完第 1 条 PushEvent 后配额降为 49 (< 50)
+                _make_response(
+                    200,
+                    json_data=compare_resp,
+                    headers={"X-RateLimit-Remaining": "49", "X-RateLimit-Reset": "1798090000"},
+                ),
+            ]
+            sleep_calls = []
+
+            monitor = GitHubEventMonitor(
+                client=GitHubEventsClient(token="tok", session=mock_session),
+                archiver=EventArchiver(output_dir=reports_dir, cursor_file=cursor_file),
+                sleep_fn=lambda s: sleep_calls.append(s),
+                monotonic_fn=lambda: 0.0,
+            )
+            summary = monitor.run(
+                duration_minutes=55.0,
+                max_events=0,
+                max_pages=1,
+                install_signal_handlers=False,
+            )
+
+            self.assertEqual(summary["stop_reason"], "rate_limited_window_exit")
+            self.assertEqual(summary["total_findings"], 1)
+            self.assertTrue(Path(summary["report_path"]).exists())
+            # 绝不进入 300s 休眠干等
+            self.assertEqual(sleep_calls, [])
 
     def test_auth_error_propagates_immediately(self):
         with tempfile.TemporaryDirectory() as tmpdir:
