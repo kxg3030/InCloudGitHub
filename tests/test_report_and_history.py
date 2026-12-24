@@ -8,7 +8,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from github_scanner import GitHubScanner, build_recent_repo_query, compute_rate_limit_wait_seconds
+from github_scanner import (
+    GitHubScanner,
+    GithubException,
+    build_recent_repo_query,
+    compute_exception_retry_wait_seconds,
+    compute_rate_limit_wait_seconds,
+    is_github_rate_limit_error,
+)
 from report_generator import ReportGenerator
 from scan_history import ScanHistory
 from scanner import CloudScanner
@@ -222,6 +229,71 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
         self.assertEqual(first_call.kwargs["order"], "desc")
         self.assertIn("pushed:>=", first_call.kwargs["query"])
         self.assertIn("fork:false archived:false", first_call.kwargs["query"])
+
+    def test_code_search_rate_limit_sleeps_retries_and_aborts_instead_of_hammering(self):
+        """遇 403 限流必须休眠退避并重试 1 次；持续 403 立即中止，绝不 0 秒连撞后续关键词。"""
+        rate_exc = GithubException(
+            403,
+            {"message": "API rate limit exceeded for user ID 12345"},
+            {"Retry-After": "42"},
+        )
+        self.assertTrue(is_github_rate_limit_error(rate_exc))
+        self.assertEqual(compute_exception_retry_wait_seconds(rate_exc), 42.0)
+
+        # 无头信息时回退默认 65 秒
+        no_header_exc = GithubException(403, {"message": "API rate limit exceeded"})
+        self.assertEqual(compute_exception_retry_wait_seconds(no_header_exc), 65.0)
+
+        scanner = GitHubScanner.__new__(GitHubScanner)
+        scanner._repo_cache = {}
+        scanner._excluded_dirs = set()
+        scanner._last_request_mono = {}
+        scanner.wait_for_rate_limit = MagicMock()
+        scanner.github = MagicMock()
+
+        def _fake_repo(full_name: str):
+            return SimpleNamespace(
+                private=False,
+                name=full_name.split("/")[-1],
+                full_name=full_name,
+                html_url=f"https://github.com/{full_name}",
+                clone_url=f"https://github.com/{full_name}.git",
+                description="ai",
+                updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc),
+            )
+
+        # 第 1 个词成功拿到 1 个仓；第 2 个词触发 403 -> 休眠重试 1 次 -> 再次 403 -> 立刻中止！
+        scanner.github.search_code.side_effect = [
+            [SimpleNamespace(repository=_fake_repo("acme/first-hit"))],
+            rate_exc,
+            rate_exc,
+        ]
+        sleep_calls = []
+
+        with patch("github_scanner.time.sleep", side_effect=lambda s: sleep_calls.append(s)):
+            repos = scanner._search_ai_repos_by_code(max_repos=10)
+
+        self.assertEqual([r["full_name"] for r in repos], ["acme/first-hit"])
+        # 只调用了 3 次（第 1 词 1 次 + 第 2 词失败与重试各 1 次），绝没有继续撞剩下 19 个词
+        self.assertEqual(scanner.github.search_code.call_count, 3)
+        self.assertIn(42.0, sleep_calls)
+
+    def test_get_rate_limit_info_reads_code_search_bucket_from_raw_data(self):
+        """即使 PyGithub 未暴露 .code_search 属性，也能从 raw_data.resources.code_search 读到真实 10/min 桶。"""
+        scanner = GitHubScanner.__new__(GitHubScanner)
+        scanner.github = MagicMock()
+        scanner.github.get_rate_limit.return_value = SimpleNamespace(
+            core=SimpleNamespace(remaining=4500, limit=5000, reset=datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)),
+            search=SimpleNamespace(remaining=28, limit=30, reset=datetime(2026, 12, 24, 11, 35, tzinfo=timezone.utc)),
+            raw_data={
+                "resources": {
+                    "code_search": {"remaining": 0, "limit": 10, "reset": 1798083200},
+                }
+            },
+        )
+        info = scanner.get_rate_limit_info(bucket="code_search")
+        self.assertEqual(info["limit"], 10)
+        self.assertEqual(info["remaining"], 0)
 
     def test_scan_history_can_read_existing_repo_history_readonly(self):
         existing = Path("scan_history/scanned_repos.json")

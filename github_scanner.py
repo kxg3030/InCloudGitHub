@@ -10,31 +10,88 @@ from config import (
     AI_REPO_SEARCH_QUERIES,
     AI_SEARCH_KEYWORDS,
     AUTO_DISCOVERY_MODE,
+    CODE_SEARCH_DELAY_SECONDS,
     EXCLUDED_DIRS,
     GITHUB_TOKEN,
+    MAX_CODE_SEARCH_ITEMS_PER_KEYWORD,
     MAX_FILE_SIZE_BYTES,
+    MAX_REPO_SEARCH_ITEMS_PER_QUERY,
     MAX_REPOS_PER_SEARCH,
     RECENT_PUSH_DAYS,
-    SEARCH_DELAY_SECONDS,
+    REPO_SEARCH_DELAY_SECONDS,
+    SEARCH_RATE_LIMIT_FALLBACK_SLEEP,
 )
 from console_logger import log_err, log_info, log_scan, log_skip, log_wait, log_warn
 
 try:
     from github import Github, GithubException
-except ImportError:  # 允许仅使用 --events 模式时在无 PyGithub 环境下导入与测试
+except ImportError:  # 允许仅使用 --events 或浅克隆模式时在无 PyGithub 环境下导入与测试
     Github = None
 
     class GithubException(Exception):
-        def __init__(self, status: int = 0, data: Optional[Dict] = None):
+        def __init__(self, status: int = 0, data: Optional[Dict] = None, headers: Optional[Dict] = None):
             self.status = status
             self.data = data
-            super().__init__(f"GithubException({status})")
+            self.headers = headers or {}
+            super().__init__(f"GithubException({status}, {data})")
 
 
 def build_recent_repo_query(keyword: str, since_utc: datetime) -> str:
     """构造 /search/repositories 查询：仅搜近期有推送、非 Fork、未归档的活跃公开仓库。"""
     since_date = since_utc.astimezone(timezone.utc).strftime("%Y-%m-%d")
     return f"{keyword} pushed:>={since_date} fork:false archived:false"
+
+
+def is_github_rate_limit_error(exc: GithubException) -> bool:
+    """判断 GithubException 是否为速率限制（403/429）。"""
+    status = getattr(exc, "status", 0)
+    if status == 429:
+        return True
+    if status != 403:
+        return False
+
+    headers = getattr(exc, "headers", None) or {}
+    lower_headers = {str(k).lower(): str(v) for k, v in headers.items()}
+    if lower_headers.get("x-ratelimit-remaining") == "0" or lower_headers.get("retry-after"):
+        return True
+
+    msg = f"{getattr(exc, 'data', '')} {exc}".lower()
+    return "rate limit" in msg or "secondary rate" in msg or "abuse" in msg
+
+
+def compute_exception_retry_wait_seconds(
+    exc: GithubException,
+    now_utc: Optional[datetime] = None,
+    fallback_seconds: int = SEARCH_RATE_LIMIT_FALLBACK_SLEEP,
+    max_wait_seconds: int = 180,
+) -> float:
+    """从 403/429 响应头精确计算退避休眠秒数，缺省时退回 fallback_seconds。"""
+    headers = getattr(exc, "headers", None) or {}
+    lower_headers = {str(k).lower(): str(v).strip() for k, v in headers.items()}
+
+    retry_after = lower_headers.get("retry-after")
+    if retry_after:
+        try:
+            wait = float(int(retry_after))
+            return max(5.0, min(wait, float(max_wait_seconds)))
+        except ValueError:
+            pass
+
+    reset_header = lower_headers.get("x-ratelimit-reset")
+    if reset_header:
+        try:
+            reset_dt = datetime.fromtimestamp(int(reset_header), tz=timezone.utc)
+            wait = compute_rate_limit_wait_seconds(
+                reset_dt,
+                now_utc=now_utc,
+                buffer_seconds=5,
+                max_wait_seconds=max_wait_seconds,
+            )
+            return max(5.0, wait)
+        except (ValueError, OSError):
+            pass
+
+    return float(max(5, min(fallback_seconds, max_wait_seconds)))
 
 
 def compute_rate_limit_wait_seconds(
@@ -81,6 +138,24 @@ class GitHubScanner:
         )
         self._repo_cache: Dict[str, object] = {}
         self._excluded_dirs = set(EXCLUDED_DIRS)
+        self._last_request_mono: Dict[str, float] = {}
+
+    def _throttle_bucket(self, bucket: str, min_interval_seconds: float):
+        """基于单调时钟对指定接口桶做主动硬节流，避免短时间打满 10/min 或 30/min 配额。"""
+        if min_interval_seconds <= 0:
+            return
+        last_map = getattr(self, "_last_request_mono", None)
+        if last_map is None:
+            last_map = {}
+            self._last_request_mono = last_map
+
+        now_mono = time.monotonic()
+        last_mono = last_map.get(bucket)
+        if last_mono is not None:
+            elapsed = now_mono - last_mono
+            if elapsed < min_interval_seconds:
+                time.sleep(min_interval_seconds - elapsed)
+        last_map[bucket] = time.monotonic()
 
     def _get_repo(self, repo_full_name: str):
         """缓存 Repository 对象，避免每个文件都额外触发一次 /repos/{owner}/{repo} 请求。"""
@@ -91,22 +166,48 @@ class GitHubScanner:
         return repo
 
     def get_rate_limit_info(self, bucket: str = "core") -> Dict:
-        """获取 API 速率限制信息（支持 core 与 search 桶）。"""
+        """
+        获取 API 速率限制信息（支持 core / search / code_search）。
+        兼容 PyGithub 2.1.1 未暴露 .code_search 属性的情况：自动从 raw_data.resources 读取。
+        """
         rate_limit = self.github.get_rate_limit()
-        target = getattr(rate_limit, bucket, rate_limit.core)
+        target = getattr(rate_limit, bucket, None)
+        if target is not None and hasattr(target, "remaining") and hasattr(target, "reset"):
+            return {
+                "remaining": target.remaining,
+                "limit": target.limit,
+                "reset": target.reset,
+            }
+
+        raw_data = getattr(rate_limit, "raw_data", None)
+        if isinstance(raw_data, dict):
+            resources = raw_data.get("resources")
+            if isinstance(resources, dict) and isinstance(resources.get(bucket), dict):
+                bucket_raw = resources[bucket]
+                reset_epoch = int(bucket_raw.get("reset", 0))
+                return {
+                    "remaining": int(bucket_raw.get("remaining", 0)),
+                    "limit": int(bucket_raw.get("limit", 0)),
+                    "reset": datetime.fromtimestamp(reset_epoch, tz=timezone.utc),
+                }
+
+        fallback = rate_limit.core
         return {
-            "remaining": target.remaining,
-            "limit": target.limit,
-            "reset": target.reset,
+            "remaining": fallback.remaining,
+            "limit": fallback.limit,
+            "reset": fallback.reset,
         }
 
     def wait_for_rate_limit(self, bucket: str = "core", min_remaining: int = 10):
         """等待速率限制重置（UTC 对齐且带有界等待上限）。"""
         info = self.get_rate_limit_info(bucket=bucket)
         if info["remaining"] < min_remaining:
-            wait_time = compute_rate_limit_wait_seconds(info["reset"])
+            wait_time = compute_rate_limit_wait_seconds(info["reset"], buffer_seconds=5)
             if wait_time > 0:
-                log_wait(f"GitHub {bucket} API 速率限制即将耗尽，等待 {wait_time:.0f} 秒...")
+                log_wait(
+                    f"GitHub {bucket} API 剩余配额不足 ({info['remaining']}/{info['limit']})，"
+                    f"等待 {wait_time:.0f} 秒..."
+                )
                 time.sleep(wait_time)
 
     def get_user_repos(self, username: str) -> List[Dict]:
@@ -189,40 +290,61 @@ class GitHubScanner:
             f"(目标: {max_repos}, 每方向基础配额: {per_query_quota})"
         )
 
+        rate_limit_hits = 0
         for keyword in queries:
             if len(all_repos) >= max_repos:
                 break
-            try:
-                query = build_recent_repo_query(keyword, since_utc)
-                log_scan(f"最新仓库搜索: {query}")
-                self.wait_for_rate_limit(bucket="search", min_remaining=2)
+            query = build_recent_repo_query(keyword, since_utc)
+            for attempt in range(2):
+                try:
+                    self._throttle_bucket("search", REPO_SEARCH_DELAY_SECONDS)
+                    self.wait_for_rate_limit(bucket="search", min_remaining=2)
+                    log_scan(f"最新仓库搜索: {query}")
 
-                results = self.github.search_repositories(
-                    query=query,
-                    sort="updated",
-                    order="desc",
-                )
+                    results = self.github.search_repositories(
+                        query=query,
+                        sort="updated",
+                        order="desc",
+                    )
 
-                added_this_query = 0
-                for repo in results:
-                    if len(all_repos) >= max_repos or added_this_query >= per_query_quota:
-                        break
-                    if repo.private or repo.full_name in seen:
-                        continue
-                    seen.add(repo.full_name)
+                    added_this_query = 0
+                    inspected = 0
+                    for repo in results:
+                        inspected += 1
+                        if (
+                            len(all_repos) >= max_repos
+                            or added_this_query >= per_query_quota
+                            or inspected > MAX_REPO_SEARCH_ITEMS_PER_QUERY
+                        ):
+                            break
+                        if repo.private or repo.full_name in seen:
+                            continue
+                        seen.add(repo.full_name)
 
-                    if skip_filter and skip_filter(repo.full_name):
-                        skipped_count += 1
-                        log_skip(f"  -> 已扫描: {repo.full_name}")
-                        continue
+                        if skip_filter and skip_filter(repo.full_name):
+                            skipped_count += 1
+                            log_skip(f"  -> 已扫描: {repo.full_name}")
+                            continue
 
-                    all_repos.append(self._format_repo_record(repo))
-                    added_this_query += 1
-
-                time.sleep(SEARCH_DELAY_SECONDS)
-            except GithubException as e:
-                log_warn(f"最新仓库搜索 '{keyword}' 出错: {e}")
-                continue
+                        all_repos.append(self._format_repo_record(repo))
+                        added_this_query += 1
+                    break
+                except GithubException as e:
+                    if is_github_rate_limit_error(e):
+                        rate_limit_hits += 1
+                        if attempt == 0 and rate_limit_hits <= 2:
+                            wait_sec = compute_exception_retry_wait_seconds(e)
+                            log_wait(
+                                f"/search/repositories 触发限流，休眠 {wait_sec:.0f} 秒后重试 '{keyword}'..."
+                            )
+                            time.sleep(wait_sec)
+                            continue
+                        log_warn(
+                            f"/search/repositories 持续触发限流，停止继续搜索（已收集 {len(all_repos)} 个仓库）"
+                        )
+                        return all_repos
+                    log_warn(f"最新仓库搜索 '{keyword}' 出错: {e}")
+                    break
 
         log_info(
             f"/search/repositories 获取 {len(all_repos)} 个最新活跃未扫仓库（跳过 {skipped_count} 个已扫描）"
@@ -235,7 +357,13 @@ class GitHubScanner:
         skip_filter: Optional[Callable[[str], bool]] = None,
         seen_repos: Optional[Set[str]] = None,
     ) -> List[Dict]:
-        """使用 GitHub /search/code 按高精准关键词补充候选仓库。"""
+        """
+        使用 GitHub /search/code 按高精准关键词补充候选仓库：
+        - 主动硬节流 >= 7s/次（GitHub code_search 限速 10 次/分钟）；
+        - 检查独立的 code_search 桶；
+        - 每词限制最多遍历 1 页（30 条）防止 PyGithub 隐式翻多页打光配额；
+        - 遇 403/429 限流时强制休眠等待窗口重置后最多重试 1 次，绝不 0 秒连撞。
+        """
         if max_repos <= 0:
             return []
 
@@ -243,39 +371,60 @@ class GitHubScanner:
         seen = seen_repos if seen_repos is not None else set()
         skipped_count = 0
         per_keyword_quota = max(2, math.ceil(max_repos / max(len(AI_SEARCH_KEYWORDS), 1)))
+        rate_limit_hits = 0
 
         for keyword in AI_SEARCH_KEYWORDS:
             if len(all_repos) >= max_repos:
                 break
-            try:
-                log_scan(f"代码关键词搜索: {keyword}")
-                self.wait_for_rate_limit(bucket="search", min_remaining=2)
+            for attempt in range(2):
+                try:
+                    self._throttle_bucket("code_search", CODE_SEARCH_DELAY_SECONDS)
+                    self.wait_for_rate_limit(bucket="code_search", min_remaining=1)
+                    log_scan(f"代码关键词搜索: {keyword}")
 
-                query = f"{keyword} in:file"
-                results = self.github.search_code(query)
+                    query = f"{keyword} in:file"
+                    results = self.github.search_code(query)
 
-                added_this_kw = 0
-                for code in results:
-                    if len(all_repos) >= max_repos or added_this_kw >= per_keyword_quota:
-                        break
+                    added_this_kw = 0
+                    inspected = 0
+                    for code in results:
+                        inspected += 1
+                        if (
+                            len(all_repos) >= max_repos
+                            or added_this_kw >= per_keyword_quota
+                            or inspected > MAX_CODE_SEARCH_ITEMS_PER_KEYWORD
+                        ):
+                            break
 
-                    repo = code.repository
-                    if repo.private or repo.full_name in seen:
-                        continue
-                    seen.add(repo.full_name)
+                        repo = code.repository
+                        if repo.private or repo.full_name in seen:
+                            continue
+                        seen.add(repo.full_name)
 
-                    if skip_filter and skip_filter(repo.full_name):
-                        skipped_count += 1
-                        log_skip(f"  -> 已扫描: {repo.full_name}")
-                        continue
+                        if skip_filter and skip_filter(repo.full_name):
+                            skipped_count += 1
+                            log_skip(f"  -> 已扫描: {repo.full_name}")
+                            continue
 
-                    all_repos.append(self._format_repo_record(repo))
-                    added_this_kw += 1
-
-                time.sleep(SEARCH_DELAY_SECONDS)
-            except GithubException as e:
-                log_warn(f"代码搜索 '{keyword}' 时出错: {e}")
-                continue
+                        all_repos.append(self._format_repo_record(repo))
+                        added_this_kw += 1
+                    break
+                except GithubException as e:
+                    if is_github_rate_limit_error(e):
+                        rate_limit_hits += 1
+                        if attempt == 0 and rate_limit_hits <= 2:
+                            wait_sec = compute_exception_retry_wait_seconds(e)
+                            log_wait(
+                                f"/search/code 触发 10次/分 限流，休眠 {wait_sec:.0f} 秒后重试 '{keyword}'..."
+                            )
+                            time.sleep(wait_sec)
+                            continue
+                        log_warn(
+                            f"/search/code 持续触发限流，立即停止搜索避免风控（已收集 {len(all_repos)} 个仓库）"
+                        )
+                        return all_repos
+                    log_warn(f"代码搜索 '{keyword}' 时出错: {e}")
+                    break
 
         log_info(
             f"/search/code 补充 {len(all_repos)} 个未扫仓库（跳过 {skipped_count} 个已扫描）"
