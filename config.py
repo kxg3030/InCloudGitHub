@@ -167,6 +167,22 @@ SENSITIVE_PATTERNS = [
     r'\bApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
 ]
 
+# GitHub /search/repositories 最新活跃 AI 仓库检索关键词（配合 pushed:>= 与 sort=updated）
+AI_REPO_SEARCH_QUERIES = [
+    "openai",
+    "anthropic claude",
+    "gemini",
+    "openrouter",
+    "bedrock claude",
+    "vertex ai gemini",
+    "azure openai",
+    "langchain OR llm OR agent",
+]
+
+# 自动模式默认发现策略：hybrid（最新活跃仓库 + Code Search 互补）/ repos / code
+AUTO_DISCOVERY_MODE = os.getenv("AUTO_DISCOVERY_MODE", "hybrid")
+RECENT_PUSH_DAYS = int(os.getenv("RECENT_PUSH_DAYS", 7))
+
 # GitHub 搜索关键词（高精准前缀与主流云厂商环境变量优先）
 AI_SEARCH_KEYWORDS = [
     "sk-ant-",

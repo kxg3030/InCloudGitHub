@@ -37,6 +37,12 @@ class TestWorkflowsAndCLI(unittest.TestCase):
         sched_on = sched_wf.get("on", sched_wf.get(True, {}))
         self.assertEqual(sched_on["schedule"][0]["cron"], "0 */2 * * *")
         self.assertEqual(sched_on["workflow_dispatch"]["inputs"]["max_repos"]["default"], 120)
+        self.assertEqual(sched_on["workflow_dispatch"]["inputs"]["discovery_mode"]["default"], "hybrid")
+        self.assertEqual(sched_on["workflow_dispatch"]["inputs"]["recent_days"]["default"], 3)
+        sched_raw = (WORKFLOWS_DIR / "scheduled-scan.yml").read_text(encoding="utf-8")
+        self.assertIn("--discovery-mode \"$DISCOVERY_MODE\"", sched_raw)
+        self.assertIn("--recent-days \"$RECENT_DAYS\"", sched_raw)
+        self.assertNotIn("--shallow-clone", sched_raw)
 
         for wf_path in sorted(WORKFLOWS_DIR.glob("*.yml")):
             raw = wf_path.read_text(encoding="utf-8")

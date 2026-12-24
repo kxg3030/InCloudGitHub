@@ -1,16 +1,20 @@
 """
 GitHub 仓库扫描模块（全仓扫描模式）
 """
+import math
 import time
-from datetime import datetime, timezone
-from typing import Callable, Dict, List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Dict, List, Optional, Set
 
 from config import (
+    AI_REPO_SEARCH_QUERIES,
     AI_SEARCH_KEYWORDS,
+    AUTO_DISCOVERY_MODE,
     EXCLUDED_DIRS,
     GITHUB_TOKEN,
     MAX_FILE_SIZE_BYTES,
     MAX_REPOS_PER_SEARCH,
+    RECENT_PUSH_DAYS,
     SEARCH_DELAY_SECONDS,
 )
 from console_logger import log_err, log_info, log_scan, log_skip, log_wait, log_warn
@@ -25,6 +29,12 @@ except ImportError:  # 允许仅使用 --events 模式时在无 PyGithub 环境�
             self.status = status
             self.data = data
             super().__init__(f"GithubException({status})")
+
+
+def build_recent_repo_query(keyword: str, since_utc: datetime) -> str:
+    """构造 /search/repositories 查询：仅搜近期有推送、非 Fork、未归档的活跃公开仓库。"""
+    since_date = since_utc.astimezone(timezone.utc).strftime("%Y-%m-%d")
+    return f"{keyword} pushed:>={since_date} fork:false archived:false"
 
 
 def compute_rate_limit_wait_seconds(
@@ -143,66 +153,186 @@ class GitHubScanner:
             log_err(f"获取组织仓库失败: {e}")
             return []
 
-    def search_ai_repos(
+    def _format_repo_record(self, repo) -> Dict:
+        return {
+            "name": repo.name,
+            "full_name": repo.full_name,
+            "url": repo.html_url,
+            "clone_url": repo.clone_url,
+            "description": repo.description,
+            "updated_at": repo.updated_at,
+        }
+
+    def search_recent_ai_repos(
         self,
         max_repos: int = MAX_REPOS_PER_SEARCH,
+        recent_days: int = RECENT_PUSH_DAYS,
         skip_filter: Optional[Callable[[str], bool]] = None,
+        seen_repos: Optional[Set[str]] = None,
     ) -> List[Dict]:
-        """搜索 AI 相关的 GitHub 项目"""
-        all_repos: List[Dict] = []
-        seen_repos = set()
-        skipped_count = 0
+        """
+        使用 GitHub /search/repositories（pushed:>= + sort=updated&order=desc）
+        专抓最近活跃更新的 AI 公开仓库，按方向均分配额避免单一关键词垄断。
+        """
+        if max_repos <= 0:
+            return []
 
-        for keyword in AI_SEARCH_KEYWORDS:
+        all_repos: List[Dict] = []
+        seen = seen_repos if seen_repos is not None else set()
+        skipped_count = 0
+        since_utc = datetime.now(timezone.utc) - timedelta(days=max(1, int(recent_days)))
+        queries = AI_REPO_SEARCH_QUERIES
+        per_query_quota = max(1, math.ceil(max_repos / max(len(queries), 1)))
+
+        log_info(
+            f"通过 /search/repositories 搜索最近 {max(1, int(recent_days))} 天活跃 AI 仓库 "
+            f"(目标: {max_repos}, 每方向基础配额: {per_query_quota})"
+        )
+
+        for keyword in queries:
+            if len(all_repos) >= max_repos:
+                break
             try:
-                log_scan(f"搜索关键词: {keyword}")
+                query = build_recent_repo_query(keyword, since_utc)
+                log_scan(f"最新仓库搜索: {query}")
                 self.wait_for_rate_limit(bucket="search", min_remaining=2)
 
-                query = f"{keyword} in:file"
-                results = self.github.search_code(query, order="desc")
+                results = self.github.search_repositories(
+                    query=query,
+                    sort="updated",
+                    order="desc",
+                )
 
-                for code in results:
-                    if len(all_repos) >= max_repos:
+                added_this_query = 0
+                for repo in results:
+                    if len(all_repos) >= max_repos or added_this_query >= per_query_quota:
                         break
-
-                    repo = code.repository
-                    if repo.private or repo.full_name in seen_repos:
+                    if repo.private or repo.full_name in seen:
                         continue
-
-                    seen_repos.add(repo.full_name)
+                    seen.add(repo.full_name)
 
                     if skip_filter and skip_filter(repo.full_name):
                         skipped_count += 1
                         log_skip(f"  -> 已扫描: {repo.full_name}")
                         continue
 
-                    all_repos.append(
-                        {
-                            "name": repo.name,
-                            "full_name": repo.full_name,
-                            "url": repo.html_url,
-                            "clone_url": repo.clone_url,
-                            "description": repo.description,
-                            "updated_at": repo.updated_at,
-                        }
-                    )
+                    all_repos.append(self._format_repo_record(repo))
+                    added_this_query += 1
 
                 time.sleep(SEARCH_DELAY_SECONDS)
-
-                if len(all_repos) >= max_repos:
-                    log_info(
-                        f"已找到 {len(all_repos)} 个未扫描的仓库（跳过 {skipped_count} 个已扫描）"
-                    )
-                    break
-
             except GithubException as e:
-                log_warn(f"搜索 '{keyword}' 时出错: {e}")
+                log_warn(f"最新仓库搜索 '{keyword}' 出错: {e}")
                 continue
 
-        if skipped_count > 0 and len(all_repos) < max_repos:
-            log_info(f"找到 {len(all_repos)} 个未扫描的仓库（跳过 {skipped_count} 个已扫描）")
-
+        log_info(
+            f"/search/repositories 获取 {len(all_repos)} 个最新活跃未扫仓库（跳过 {skipped_count} 个已扫描）"
+        )
         return all_repos
+
+    def _search_ai_repos_by_code(
+        self,
+        max_repos: int = MAX_REPOS_PER_SEARCH,
+        skip_filter: Optional[Callable[[str], bool]] = None,
+        seen_repos: Optional[Set[str]] = None,
+    ) -> List[Dict]:
+        """使用 GitHub /search/code 按高精准关键词补充候选仓库。"""
+        if max_repos <= 0:
+            return []
+
+        all_repos: List[Dict] = []
+        seen = seen_repos if seen_repos is not None else set()
+        skipped_count = 0
+        per_keyword_quota = max(2, math.ceil(max_repos / max(len(AI_SEARCH_KEYWORDS), 1)))
+
+        for keyword in AI_SEARCH_KEYWORDS:
+            if len(all_repos) >= max_repos:
+                break
+            try:
+                log_scan(f"代码关键词搜索: {keyword}")
+                self.wait_for_rate_limit(bucket="search", min_remaining=2)
+
+                query = f"{keyword} in:file"
+                results = self.github.search_code(query)
+
+                added_this_kw = 0
+                for code in results:
+                    if len(all_repos) >= max_repos or added_this_kw >= per_keyword_quota:
+                        break
+
+                    repo = code.repository
+                    if repo.private or repo.full_name in seen:
+                        continue
+                    seen.add(repo.full_name)
+
+                    if skip_filter and skip_filter(repo.full_name):
+                        skipped_count += 1
+                        log_skip(f"  -> 已扫描: {repo.full_name}")
+                        continue
+
+                    all_repos.append(self._format_repo_record(repo))
+                    added_this_kw += 1
+
+                time.sleep(SEARCH_DELAY_SECONDS)
+            except GithubException as e:
+                log_warn(f"代码搜索 '{keyword}' 时出错: {e}")
+                continue
+
+        log_info(
+            f"/search/code 补充 {len(all_repos)} 个未扫仓库（跳过 {skipped_count} 个已扫描）"
+        )
+        return all_repos
+
+    def search_ai_repos(
+        self,
+        max_repos: int = MAX_REPOS_PER_SEARCH,
+        skip_filter: Optional[Callable[[str], bool]] = None,
+        discovery_mode: str = AUTO_DISCOVERY_MODE,
+        recent_days: int = RECENT_PUSH_DAYS,
+    ) -> List[Dict]:
+        """
+        搜索 AI 相关的 GitHub 公开项目：
+        - hybrid（默认）：优先通过 /search/repositories 抓取约 70% 最新活跃仓库，再用 /search/code 补齐剩余名额；
+        - repos：仅使用 /search/repositories 按 pushed:>= 与 sort=updated 抓最新活跃仓库；
+        - code：仅使用 /search/code 搜索代码关键词。
+        """
+        mode = (discovery_mode or AUTO_DISCOVERY_MODE).strip().lower()
+        seen_repos: Set[str] = set()
+
+        if mode == "repos":
+            return self.search_recent_ai_repos(
+                max_repos=max_repos,
+                recent_days=recent_days,
+                skip_filter=skip_filter,
+                seen_repos=seen_repos,
+            )
+
+        if mode == "code":
+            return self._search_ai_repos_by_code(
+                max_repos=max_repos,
+                skip_filter=skip_filter,
+                seen_repos=seen_repos,
+            )
+
+        # hybrid 模式：优先最新活跃仓库（约 70%），剩余配额（含不足部分）由 Code Search 补齐
+        recent_target = max(1, int(math.ceil(max_repos * 0.7)))
+        combined = self.search_recent_ai_repos(
+            max_repos=recent_target,
+            recent_days=recent_days,
+            skip_filter=skip_filter,
+            seen_repos=seen_repos,
+        )
+
+        remaining = max_repos - len(combined)
+        if remaining > 0:
+            code_repos = self._search_ai_repos_by_code(
+                max_repos=remaining,
+                skip_filter=skip_filter,
+                seen_repos=seen_repos,
+            )
+            combined.extend(code_repos)
+
+        log_info(f"双源发现汇总: 共获取 {len(combined)} 个待扫描的未扫描仓库 (mode={mode})")
+        return combined
 
     def _is_excluded_path(self, path: str) -> bool:
         parts = [part for part in path.replace("\\", "/").split("/") if part]

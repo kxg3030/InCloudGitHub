@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from github_scanner import GitHubScanner, compute_rate_limit_wait_seconds
+from github_scanner import GitHubScanner, build_recent_repo_query, compute_rate_limit_wait_seconds
 from report_generator import ReportGenerator
 from scan_history import ScanHistory
 from scanner import CloudScanner
@@ -167,6 +167,61 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
         files = scanner.get_repo_files("acme/demo")
         self.assertEqual([f["path"] for f in files], ["src/main.py"])
         fake_repo.get_contents.assert_not_called()
+
+    def test_build_recent_repo_query_contains_pushed_and_filters(self):
+        since = datetime(2026, 12, 21, 8, 0, 0, tzinfo=timezone.utc)
+        q = build_recent_repo_query("anthropic claude", since)
+        self.assertEqual(q, "anthropic claude pushed:>=2026-12-21 fork:false archived:false")
+
+    def test_hybrid_search_combines_recent_repositories_and_code_search_without_duplicates(self):
+        """hybrid 模式优先 /search/repositories (sort=updated)，不足由 /search/code 补齐且跨源去重。"""
+        scanner = GitHubScanner.__new__(GitHubScanner)
+        scanner._repo_cache = {}
+        scanner._excluded_dirs = set()
+        scanner.wait_for_rate_limit = MagicMock()
+        scanner.github = MagicMock()
+
+        def _fake_repo(full_name: str):
+            return SimpleNamespace(
+                private=False,
+                name=full_name.split("/")[-1],
+                full_name=full_name,
+                html_url=f"https://github.com/{full_name}",
+                clone_url=f"https://github.com/{full_name}.git",
+                description="ai demo",
+                updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc),
+            )
+
+        # /search/repositories 返回 2 个最新活跃仓库（1 个在已扫描列表中应跳过，1 个保留）
+        scanner.github.search_repositories.side_effect = [
+            [_fake_repo("acme/already-scanned"), _fake_repo("acme/recent-ai")],
+            [_fake_repo("acme/recent-claude")],
+        ] + [[] for _ in range(10)]
+
+        # /search/code 返回 1 个与上面重复的仓库 + 1 个全新仓库
+        scanner.github.search_code.side_effect = [
+            [
+                SimpleNamespace(repository=_fake_repo("acme/recent-ai")),
+                SimpleNamespace(repository=_fake_repo("acme/code-hit")),
+            ]
+        ] + [[] for _ in range(30)]
+
+        with patch("github_scanner.time.sleep"):
+            repos = scanner.search_ai_repos(
+                max_repos=3,
+                skip_filter=lambda name: name == "acme/already-scanned",
+                discovery_mode="hybrid",
+                recent_days=3,
+            )
+
+        names = [r["full_name"] for r in repos]
+        self.assertEqual(names, ["acme/recent-ai", "acme/recent-claude", "acme/code-hit"])
+        # 验证 /search/repositories 确实使用了 sort=updated, order=desc 与 pushed:>=
+        first_call = scanner.github.search_repositories.call_args_list[0]
+        self.assertEqual(first_call.kwargs["sort"], "updated")
+        self.assertEqual(first_call.kwargs["order"], "desc")
+        self.assertIn("pushed:>=", first_call.kwargs["query"])
+        self.assertIn("fork:false archived:false", first_call.kwargs["query"])
 
     def test_scan_history_can_read_existing_repo_history_readonly(self):
         existing = Path("scan_history/scanned_repos.json")

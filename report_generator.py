@@ -167,7 +167,11 @@ class ReportGenerator:
 
     def _format_scan_type(self, scan_type: str) -> str:
         type_map = {
+            "auto:hybrid": "自动双源扫描（最新活跃仓库 + Code Search）",
+            "auto:repos": "自动扫描（最新活跃仓库 /search/repositories）",
+            "auto:code": "自动扫描（Code Search）",
             "auto:ai-projects": "自动搜索 AI 项目",
+            "shallow-clone": "本地安全浅克隆扫描",
             "user": "指定用户扫描",
             "org": "指定组织扫描",
             "single": "单个仓库扫描",

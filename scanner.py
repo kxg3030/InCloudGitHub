@@ -4,7 +4,7 @@
 import time
 from datetime import datetime
 from typing import Dict, List, Optional
-from config import SHALLOW_CLONE_TIMEOUT_SECONDS
+from config import AUTO_DISCOVERY_MODE, RECENT_PUSH_DAYS, SHALLOW_CLONE_TIMEOUT_SECONDS
 from console_logger import log_done, log_err, log_hit, log_info, log_ok, log_scan, log_skip, log_warn
 from github_scanner import GitHubScanner
 from report_generator import ReportGenerator
@@ -166,9 +166,17 @@ class CloudScanner:
 
         return self._finalize_report(all_findings, scan_start_time, scan_type=f"org:{org_name}")
 
-    def scan_ai_projects(self, max_repos: int = 50) -> str:
-        """自动搜索并扫描 AI 相关项目"""
-        log_info(f"开始自动搜索 AI 相关项目（目标: {max_repos} 个未扫描仓库）")
+    def scan_ai_projects(
+        self,
+        max_repos: int = 50,
+        discovery_mode: str = AUTO_DISCOVERY_MODE,
+        recent_days: int = RECENT_PUSH_DAYS,
+    ) -> str:
+        """自动搜索并扫描 AI 相关项目（支持 hybrid / repos / code 三种发现模式）"""
+        log_info(
+            f"开始自动搜索 AI 相关项目（目标: {max_repos} 个未扫描仓库, "
+            f"discovery={discovery_mode}, recent_days={recent_days}）"
+        )
         scan_start_time = datetime.now()
         self.scan_start_time = time.time()
 
@@ -178,6 +186,8 @@ class CloudScanner:
         repos_to_scan = self.github_scanner.search_ai_repos(
             max_repos=max_repos,
             skip_filter=is_scanned if self.skip_scanned else None,
+            discovery_mode=discovery_mode,
+            recent_days=recent_days,
         )
         log_info(f"找到 {len(repos_to_scan)} 个待扫描的仓库")
 
@@ -188,10 +198,10 @@ class CloudScanner:
             if self._check_timeout(idx - 1, total):
                 break
             log_scan(f"[{idx:>{width}}/{total}] {repo['full_name']}")
-            findings = self._scan_repository(repo, scan_type="auto:ai-projects")
+            findings = self._scan_repository(repo, scan_type=f"auto:{discovery_mode}")
             all_findings.extend(findings)
 
-        return self._finalize_report(all_findings, scan_start_time, scan_type="auto:ai-projects")
+        return self._finalize_report(all_findings, scan_start_time, scan_type=f"auto:{discovery_mode}")
 
     def scan_single_repo(self, repo_full_name: str) -> str:
         """扫描单个仓库"""

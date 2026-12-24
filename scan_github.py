@@ -10,10 +10,12 @@ from typing import List, Optional
 
 from config import (
     ARCHIVE_DIR,
+    AUTO_DISCOVERY_MODE,
     EVENT_CURSOR_FILE,
     EVENT_POLL_INTERVAL_SECONDS,
     GITHUB_TOKEN,
     MASK_SECRETS,
+    RECENT_PUSH_DAYS,
     SHALLOW_CLONE_TIMEOUT_SECONDS,
 )
 from console_logger import log_err, log_info, log_warn
@@ -75,6 +77,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=50,
         help="自动模式下最大扫描仓库数 (默认: 50)",
+    )
+    repo_group.add_argument(
+        "--discovery-mode",
+        choices=("hybrid", "repos", "code"),
+        default=AUTO_DISCOVERY_MODE,
+        help="自动模式仓库发现策略: hybrid=最新活跃仓库+Code Search互补(默认), repos=仅最新活跃仓库, code=仅Code Search",
+    )
+    repo_group.add_argument(
+        "--recent-days",
+        type=int,
+        default=RECENT_PUSH_DAYS,
+        help=f"/search/repositories 筛选最近 N 天有推送的活跃仓库（默认: {RECENT_PUSH_DAYS}）",
     )
     repo_group.add_argument(
         "--no-skip-scanned",
@@ -308,7 +322,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif args.repo:
             report_path = scanner.scan_single_repo(args.repo)
         else:
-            report_path = scanner.scan_ai_projects(max_repos=args.max_repos)
+            report_path = scanner.scan_ai_projects(
+                max_repos=args.max_repos,
+                discovery_mode=args.discovery_mode,
+                recent_days=args.recent_days,
+            )
 
         log_info(f"报告已保存至: {report_path}")
         return 0

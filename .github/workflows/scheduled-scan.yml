@@ -1,4 +1,4 @@
-# 定位选型：每 2 小时自动捞历史存量 AI 仓库做全仓扫描（单轮最多 120 个仓库，输出至 scan_reports/scan_resp_report_*.txt）
+# 定位选型：每 2 小时自动双源扫描（优先 /search/repositories 抓最近活跃 AI 仓库 + /search/code 互补，纯 API 不克隆本地，输出至 scan_reports/scan_resp_report_*.txt）
 name: AI API Key Scanner - Scheduled Scan
 
 on:
@@ -12,6 +12,20 @@ on:
         required: false
         type: number
         default: 120
+      discovery_mode:
+        description: '仓库发现策略（hybrid=最新活跃仓库+Code Search互补 / repos=仅最新活跃仓库 / code=仅Code Search）'
+        required: false
+        type: choice
+        default: 'hybrid'
+        options:
+          - 'hybrid'
+          - 'repos'
+          - 'code'
+      recent_days:
+        description: '最新活跃仓库时间窗口（天，用于 /search/repositories pushed:>=）'
+        required: false
+        type: number
+        default: 3
       mask_secrets:
         description: '是否启用密钥脱敏（默认不脱敏）'
         required: false
@@ -58,17 +72,21 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GH_SCAN_TOKEN }}
           OUTPUT_DIR: ./scan_reports
           MAX_REPOS: ${{ github.event_name == 'schedule' && '120' || inputs.max_repos }}
+          DISCOVERY_MODE: ${{ github.event_name == 'schedule' && 'hybrid' || inputs.discovery_mode }}
+          RECENT_DAYS: ${{ github.event_name == 'schedule' && '3' || inputs.recent_days }}
           MASK_SECRETS_FLAG: ${{ github.event_name == 'schedule' && 'false' || inputs.mask_secrets }}
         run: |
           set -o pipefail
           mkdir -p scan_reports
           MAX_REPOS="${MAX_REPOS:-120}"
+          DISCOVERY_MODE="${DISCOVERY_MODE:-hybrid}"
+          RECENT_DAYS="${RECENT_DAYS:-3}"
           EXTRA_ARGS=""
           if [ "$MASK_SECRETS_FLAG" = "true" ]; then
             EXTRA_ARGS="--mask-secrets"
           fi
-          echo "开始执行自动全仓扫描任务（最多 $MAX_REPOS 个仓库）..."
-          if python -u scan_github.py --auto --max-repos "$MAX_REPOS" --output-dir "$OUTPUT_DIR" --summary-json .run_summary.json $EXTRA_ARGS 2>&1 | tee scan.log; then
+          echo "开始执行自动全仓扫描任务（最多 $MAX_REPOS 个仓库, discovery=$DISCOVERY_MODE, recent_days=$RECENT_DAYS）..."
+          if python -u scan_github.py --auto --max-repos "$MAX_REPOS" --discovery-mode "$DISCOVERY_MODE" --recent-days "$RECENT_DAYS" --output-dir "$OUTPUT_DIR" --summary-json .run_summary.json $EXTRA_ARGS 2>&1 | tee scan.log; then
             echo "scan_status=success" >> "$GITHUB_OUTPUT"
           else
             echo "scan_status=failed" >> "$GITHUB_OUTPUT"

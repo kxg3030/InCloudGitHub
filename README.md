@@ -64,8 +64,9 @@ python scan_github.py --events --once --mask-secrets
 ### 3. 全仓扫描 & 本地安全浅克隆扫描
 
 ```bash
-# REST API 全仓扫描
-python scan_github.py --auto --max-repos 120
+# REST API 全仓扫描（--auto 默认 hybrid：优先 /search/repositories 近 N 天活跃仓库 + /search/code 互补）
+python scan_github.py --auto --max-repos 120 --discovery-mode hybrid --recent-days 3
+python scan_github.py --auto --max-repos 120 --discovery-mode repos --recent-days 1
 python scan_github.py --user username
 python scan_github.py --org organization_name
 python scan_github.py --repo owner/repo_name --output-dir ./custom_reports
@@ -91,7 +92,7 @@ python scan_github.py --auto --max-repos 120 --shallow-clone
 | 工作流文件 | 触发方式 | 用途 |
 |---|---|---|
 | [.github/workflows/event-monitor.yml](.github/workflows/event-monitor.yml) | 每小时整点接力 + 手动 | 每轮持续 55 分钟监听 GitHub Events API 新推送（不限条数），统一输出至 `scan_reports/scan_event_report_*.txt`（不创建 Issue） |
-| [.github/workflows/scheduled-scan.yml](.github/workflows/scheduled-scan.yml) | 每 2 小时定时 + 手动 | 每轮自动搜索并全仓扫描最多 120 个 AI 仓库，提交精简报告至 `scan_reports/scan_resp_report_*.txt`（不创建 Issue） |
+| [.github/workflows/scheduled-scan.yml](.github/workflows/scheduled-scan.yml) | 每 2 小时定时 + 手动 | 每轮双源扫描最多 120 个仓库（优先 `/search/repositories` 近 3 天最新推送活跃 AI 仓库 + `/search/code` 互补，纯 API 不克隆本地），提交精简报告至 `scan_reports/scan_resp_report_*.txt`（不创建 Issue） |
 | [.github/workflows/manual-scan.yml](.github/workflows/manual-scan.yml) | 仅手动触发 | 按需扫描指定用户、组织、单仓或自动搜索项目（不创建 Issue） |
 
 ---
