@@ -1,3 +1,4 @@
+# 定位选型：抓刚推上去的新泄露（通过 Events API 只扫 Push Diff 新增行，快、省配额，按天归档至 archives/）
 name: AI API Key Scanner - Events Monitor
 
 on:
@@ -185,8 +186,9 @@ jobs:
 
           if [ -n "$LATEST_SUMMARY" ] && [ -f "$LATEST_SUMMARY" ]; then
             echo "## 当日汇总预览（${LATEST_SUMMARY}）" >> "$GITHUB_STEP_SUMMARY"
-            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
             head -n 100 "$LATEST_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload archive and log artifact

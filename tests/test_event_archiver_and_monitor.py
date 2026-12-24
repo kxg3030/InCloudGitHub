@@ -51,7 +51,7 @@ class TestEventArchiver(unittest.TestCase):
         )
 
     def test_idempotent_daily_sharding_and_summary_rebuild(self):
-        """跨 UTC 午夜按日分片归档、重跑幂等不重复、每日 Markdown 汇总同源且不脱敏。"""
+        """跨 UTC 午夜按日分片归档、重跑幂等不重复、每日纯文本汇总与 scan_reports 格式统一且不脱敏。"""
         with tempfile.TemporaryDirectory() as tmpdir:
             archiver = EventArchiver(
                 archive_dir=str(Path(tmpdir) / "archives"),
@@ -76,14 +76,15 @@ class TestEventArchiver(unittest.TestCase):
             self.assertEqual(len(day2_jsonl), 1)
             self.assertEqual(json.loads(day1_jsonl[0])["secret"], SYNTHETIC_KEY_1)
 
-            day1_md = (Path(tmpdir) / "archives/summaries/2026-12-23.md").read_text(encoding="utf-8")
-            self.assertIsNone(UNICODE_ICON_RE.search(day1_md))
-            self.assertIn("| 时间 (UTC) | 仓库地址 | 文件路径 | 匹配规则 | 代码片段 |", day1_md)
-            self.assertIn("https://github.com/acme/demo", day1_md)
-            self.assertIn("`app.py:10`", day1_md)
-            self.assertIn("OpenAI Project API Key (sk-proj-...)", day1_md)
-            self.assertIn(SYNTHETIC_KEY_1, day1_md)
-            self.assertIn("命中数: 1", day1_md)
+            day1_txt = (Path(tmpdir) / "archives/summaries/2026-12-23.txt").read_text(encoding="utf-8")
+            self.assertIsNone(UNICODE_ICON_RE.search(day1_txt))
+            self.assertIn("[1]", day1_txt)
+            self.assertIn("时间: 2026-12-23T23:59:50Z", day1_txt)
+            self.assertIn("仓库地址: https://github.com/acme/demo", day1_txt)
+            self.assertIn("文件路径: app.py:10", day1_txt)
+            self.assertIn("匹配规则: OpenAI Project API Key (sk-proj-...)", day1_txt)
+            self.assertIn(f'代码片段: OPENAI_API_KEY = "{SYNTHETIC_KEY_1}"', day1_txt)
+            self.assertIn("命中数: 1", day1_txt)
 
     def test_cursor_bounds_processed_ids_and_isolates_scopes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -221,11 +222,11 @@ class TestGitHubEventMonitorEndToEnd(unittest.TestCase):
 
             # 验证落盘文件均存在且原文未脱敏
             jsonl_path = Path(archive_dir) / "events/2026-12-24.jsonl"
-            md_path = Path(archive_dir) / "summaries/2026-12-24.md"
+            txt_path = Path(archive_dir) / "summaries/2026-12-24.txt"
             self.assertTrue(jsonl_path.exists())
-            self.assertTrue(md_path.exists())
+            self.assertTrue(txt_path.exists())
             self.assertIn(SYNTHETIC_KEY_1, jsonl_path.read_text(encoding="utf-8"))
-            self.assertIn(SYNTHETIC_KEY_1, md_path.read_text(encoding="utf-8"))
+            self.assertIn(SYNTHETIC_KEY_1, txt_path.read_text(encoding="utf-8"))
             self.assertEqual(json.loads(Path(summary_json).read_text(encoding="utf-8"))["total_findings"], 1)
 
             # 重启一个新 monitor，再次收到相同事件 9001/9002，不应重复调用 compare API

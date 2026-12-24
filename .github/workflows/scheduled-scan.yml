@@ -1,3 +1,4 @@
+# 定位选型：每天自动捞历史存量 AI 仓库做全仓扫描（通过 Code Search + Git Trees API，按次输出至 scan_reports/）
 name: AI API Key Scanner - Scheduled Scan
 
 on:

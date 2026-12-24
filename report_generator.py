@@ -78,29 +78,55 @@ class ReportGenerator:
                 repo_url = finding.get("repo_url", "N/A")
                 file_path = finding.get("file_path", "N/A")
                 line_number = finding.get("line_number")
-                location = f"{file_path}:{line_number}" if line_number else file_path
-
-                pattern_desc = self._explain_pattern(finding.get("pattern", ""))
+                pattern = finding.get("pattern", "")
                 secret = finding.get("secret", "")
                 line_content = finding.get("line_content") or secret
                 snippet = self._format_line_content(line_content, secret)
 
                 lines.extend(
-                    [
-                        f"[{idx}]",
-                        f"时间: {scan_time}",
-                        f"仓库地址: {repo_url}",
-                        f"文件路径: {location}",
-                        f"匹配规则: {pattern_desc}",
-                        f"代码片段: {snippet}",
-                        "",
-                    ]
+                    self.format_finding_block(
+                        index=idx,
+                        scan_time=scan_time,
+                        repo_url=repo_url,
+                        file_path=file_path,
+                        line_number=line_number,
+                        pattern=pattern,
+                        snippet=snippet,
+                    )
                 )
 
         with open(filepath, "w", encoding="utf-8") as f:
             f.write("\n".join(lines).rstrip() + "\n")
 
         return filepath
+
+    @classmethod
+    def format_finding_block(
+        cls,
+        index: int,
+        scan_time: str,
+        repo_url: str,
+        file_path: str,
+        line_number: Optional[int],
+        pattern: str,
+        snippet: str,
+        fallback_rule: str = "",
+    ) -> List[str]:
+        """生成统一的分块纯文本单条命中记录（供全仓报告与 Events 每日汇总共用）。"""
+        location = f"{file_path}:{line_number}" if line_number else file_path
+        rule_desc = cls.explain_pattern(pattern) if pattern else (fallback_rule or "未知规则")
+        cleaned_snippet = snippet.strip()
+        if len(cleaned_snippet) > _MAX_LINE_PREVIEW_CHARS:
+            cleaned_snippet = cleaned_snippet[:_MAX_LINE_PREVIEW_CHARS] + "..."
+        return [
+            f"[{index}]",
+            f"时间: {scan_time}",
+            f"仓库地址: {repo_url}",
+            f"文件路径: {location}",
+            f"匹配规则: {rule_desc}",
+            f"代码片段: {cleaned_snippet}",
+            "",
+        ]
 
     @staticmethod
     def build_run_summary(

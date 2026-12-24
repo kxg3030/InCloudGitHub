@@ -18,7 +18,7 @@
    - **幂等归档与同源汇总**：
      - 游标持久化：`scan_history/event_cursor.json`（按 scope 独立维护 `ETag` 与有界滑动窗口 `processed_event_ids`）；
      - 原始结构化明细：`archives/events/YYYY-MM-DD.jsonl`（基于确定性 `finding_id` 幂等去重）；
-     - 每日可读汇总：`archives/summaries/YYYY-MM-DD.md`（由当日 JSONL 全量重建，明细与统计严格一致）。
+     - 每日可读汇总：`archives/summaries/YYYY-MM-DD.txt`（由当日 JSONL 全量重建，与 `scan_reports/*.txt` 保持统一的分块纯文本格式）。
 
 2. **既有全仓扫描（已修复核心缺陷）**
    - 支持 `--auto`、`--user`、`--org`、`--repo` 四种全仓扫描模式。
@@ -90,7 +90,7 @@ python scan_github.py --repo owner/repo_name --output-dir ./custom_reports
 ```text
 archives/
 ├── events/YYYY-MM-DD.jsonl       # 按事件 UTC 日期分片的幂等结构化明细（JSONL）
-└── summaries/YYYY-MM-DD.md       # 基于当日 JSONL 重建的每日可读统计与明细汇总
+└── summaries/YYYY-MM-DD.txt      # 与 scan_reports/*.txt 格式统一的每日分块纯文本汇总
 scan_history/
 ├── scanned_repos.json            # 全仓扫描已扫描仓库历史
 └── event_cursor.json             # GitHub Events API 按 scope 隔离的增量游标

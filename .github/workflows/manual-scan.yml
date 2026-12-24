@@ -1,3 +1,4 @@
+# 定位选型：临时定向排查指定用户、组织、单个仓库或手动触发自动搜索（按需全仓扫描，输出至 scan_reports/）
 name: AI API Key Scanner - Manual Scan
 
 on:

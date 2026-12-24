@@ -1,5 +1,5 @@
 """
-GitHub Events 增量游标管理、按日 JSONL 幂等归档与每日 Markdown 汇总模块
+GitHub Events 增量游标管理、按日 JSONL 幂等归档与每日纯文本汇总模块
 """
 import json
 import os
@@ -31,10 +31,6 @@ def _atomic_write_text(target: Path, content: str):
         raise
 
 
-def _escape_md_cell(value: str) -> str:
-    return value.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
-
-
 @dataclass(frozen=True)
 class ArchiveWriteResult:
     """单次归档写入结果统计。"""
@@ -52,7 +48,7 @@ class EventArchiver:
     负责：
     1. 按 scope 持久化增量游标（ETag + 有界 processed_event_ids）到 event_cursor.json；
     2. 按 UTC 事件日期幂等归档命中记录到 archives/events/YYYY-MM-DD.jsonl；
-    3. 基于当日完整 JSONL 重建同源一致的每日汇总 archives/summaries/YYYY-MM-DD.md；
+    3. 基于当日完整 JSONL 重建同源一致的每日分块纯文本报告 archives/summaries/YYYY-MM-DD.txt；
     4. 可选写入 run_summary.json 供 GitHub Actions 精确消费。
     """
 
@@ -113,7 +109,7 @@ class EventArchiver:
         return self.events_dir / f"{date_str}.jsonl"
 
     def get_summary_path(self, date_str: str) -> Path:
-        return self.summaries_dir / f"{date_str}.md"
+        return self.summaries_dir / f"{date_str}.txt"
 
     def load_daily_findings(self, date_str: str) -> List[EventFinding]:
         archive_path = self.get_event_archive_path(date_str)
@@ -191,7 +187,7 @@ class EventArchiver:
         date_str: str,
         records: Optional[List[EventFinding]] = None,
     ) -> Path:
-        """基于当日 JSONL 全量记录重建简洁的每日 Markdown 汇总（仅保留核心字段，无图标）。"""
+        """基于当日 JSONL 全量记录重建与 scan_reports/*.txt 格式统一的分块纯文本汇总（无图标）。"""
         all_records = records if records is not None else self.load_daily_findings(date_str)
         summary_path = self.get_summary_path(date_str)
 
@@ -199,33 +195,29 @@ class EventArchiver:
         unique_repos = sorted({r.repo_name for r in all_records})
 
         lines: List[str] = [
-            f"# GitHub Events 每日归档汇总 ({date_str} UTC)",
-            "",
-            f"- 更新时间 (UTC): {utc_now_iso()}",
-            f"- 归档文件: `archives/events/{date_str}.jsonl`",
-            f"- 命中数: {total} | 涉及仓库: {len(unique_repos)}",
+            f"InCloudGitHub Events 每日归档报告 ({date_str} UTC)",
+            f"更新时间: {utc_now_iso()}",
+            f"归档文件: archives/events/{date_str}.jsonl",
+            f"命中数: {total} | 涉及仓库: {len(unique_repos)}",
             "",
         ]
 
         if not all_records:
-            lines.append("当日暂无命中记录。")
+            lines.append("当日暂无匹配项。")
         else:
-            lines.append("| 时间 (UTC) | 仓库地址 | 文件路径 | 匹配规则 | 代码片段 |")
-            lines.append("|---|---|---|---|---|")
-            for item in all_records:
-                loc = f"{item.file_path}:{item.line_number}" if item.line_number else item.file_path
-                rule_desc = (
-                    ReportGenerator.explain_pattern(item.pattern)
-                    if item.pattern
-                    else item.secret_type
-                )
-                snippet = item.line_content.strip()[:300]
-                lines.append(
-                    f"| {_escape_md_cell(item.event_created_at)} "
-                    f"| {_escape_md_cell(item.repo_url)} "
-                    f"| `{_escape_md_cell(loc)}` "
-                    f"| {_escape_md_cell(rule_desc)} "
-                    f"| `{_escape_md_cell(snippet)}` |"
+            lines.append("-" * 80)
+            for idx, item in enumerate(all_records, 1):
+                lines.extend(
+                    ReportGenerator.format_finding_block(
+                        index=idx,
+                        scan_time=item.event_created_at,
+                        repo_url=item.repo_url,
+                        file_path=item.file_path,
+                        line_number=item.line_number,
+                        pattern=item.pattern,
+                        snippet=item.line_content or item.secret,
+                        fallback_rule=item.secret_type,
+                    )
                 )
 
         _atomic_write_text(summary_path, "\n".join(lines).rstrip() + "\n")
