@@ -60,6 +60,7 @@ jobs:
       - name: Run manual scan
         id: scan
         env:
+          PYTHONUNBUFFERED: '1'
           GITHUB_TOKEN: ${{ secrets.GH_SCAN_TOKEN }}
           OUTPUT_DIR: ./scan_reports
           SCAN_TYPE: ${{ github.event.inputs.scan_type }}
@@ -70,7 +71,7 @@ jobs:
           set -o pipefail
           mkdir -p scan_reports
 
-          CMD=(python scan_github.py --output-dir "$OUTPUT_DIR" --summary-json .run_summary.json)
+          CMD=(python -u scan_github.py --output-dir "$OUTPUT_DIR" --summary-json .run_summary.json)
           if [ "$MASK_SECRETS_FLAG" = "true" ]; then
             CMD+=(--mask-secrets)
           fi

@@ -54,6 +54,7 @@ jobs:
       - name: Run scheduled scan
         id: scan
         env:
+          PYTHONUNBUFFERED: '1'
           GITHUB_TOKEN: ${{ secrets.GH_SCAN_TOKEN }}
           OUTPUT_DIR: ./scan_reports
           MAX_REPOS: ${{ github.event.inputs.max_repos || '50' }}
@@ -66,7 +67,7 @@ jobs:
             EXTRA_ARGS="--mask-secrets"
           fi
           echo "开始执行自动全仓扫描任务（最多 $MAX_REPOS 个仓库）..."
-          if python scan_github.py --auto --max-repos "$MAX_REPOS" --output-dir "$OUTPUT_DIR" --summary-json .run_summary.json $EXTRA_ARGS 2>&1 | tee scan.log; then
+          if python -u scan_github.py --auto --max-repos "$MAX_REPOS" --output-dir "$OUTPUT_DIR" --summary-json .run_summary.json $EXTRA_ARGS 2>&1 | tee scan.log; then
             echo "scan_status=success" >> "$GITHUB_OUTPUT"
           else
             echo "scan_status=failed" >> "$GITHUB_OUTPUT"

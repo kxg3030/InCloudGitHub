@@ -34,6 +34,8 @@ class TestWorkflowsAndCLI(unittest.TestCase):
             self.assertNotIn("2540225402@qq.com", raw, f"{wf_path.name} 仍含硬编码邮箱")
             self.assertIn("github-actions[bot]", raw, f"{wf_path.name} 应使用 github-actions[bot]")
             self.assertIn("set -o pipefail", raw, f"{wf_path.name} 应开启 pipefail 防止管道掩盖失败")
+            self.assertIn("PYTHONUNBUFFERED: '1'", raw, f"{wf_path.name} 应开启无缓冲实时日志输出")
+            self.assertIn("python -u scan_github.py", raw, f"{wf_path.name} 应以 -u 无缓冲模式运行")
             self.assertIn("--summary-json .run_summary.json", raw)
 
             # 确认已彻底禁用 Issue 创建权限与步骤（仅做扫描，不上报任何 Issue）

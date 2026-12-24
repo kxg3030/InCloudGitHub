@@ -74,6 +74,7 @@ jobs:
       - name: Run GitHub Events incremental monitor
         id: monitor
         env:
+          PYTHONUNBUFFERED: '1'
           GITHUB_TOKEN: ${{ secrets.GH_SCAN_TOKEN }}
           EVENT_SCOPE: ${{ github.event.inputs.event_scope || 'public' }}
           EVENT_TARGET: ${{ github.event.inputs.event_target || '' }}
@@ -85,7 +86,7 @@ jobs:
           mkdir -p archives/events archives/summaries scan_history
 
           CMD=(
-            python scan_github.py
+            python -u scan_github.py
             --events
             --event-scope "$EVENT_SCOPE"
             --max-events "$MAX_EVENTS"
