@@ -15,6 +15,7 @@ from config import (
     GITHUB_TOKEN,
     MASK_SECRETS,
 )
+from console_logger import log_err, log_info, log_warn
 from event_archiver import EventArchiver
 from event_monitor import GitHubEventMonitor
 from github_events import GitHubAuthError, GitHubEventsClient
@@ -22,27 +23,16 @@ from scanner import CloudScanner
 
 
 def print_banner():
-    """打印程序横幅"""
-    banner = """
-╔═══════════════════════════════════════════════════════════╗
-║                                                           ║
-║        InCloud GitHub 云上扫描器                          ║
-║        AI API Key Scanner & Events Monitor                ║
-║                                                           ║
-║        Version: 2.0.0                                     ║
-║                                                           ║
-╚═══════════════════════════════════════════════════════════╝
-"""
-    print(banner)
+    """打印简洁纯 ASCII 程序头"""
+    print("=" * 68)
+    print("InCloudGitHub | AI API Key Scanner & Events Monitor (v2.0.0)")
+    print("=" * 68)
 
 
 def validate_github_token(token: str) -> bool:
     """验证 GitHub Token 是否存在"""
     if not token:
-        print("❌ 错误: 未找到 GitHub Token")
-        print("\n请按以下步骤设置：")
-        print("1. 设置环境变量 GITHUB_TOKEN（或在 .env 文件中配置）")
-        print("2. 或通过 --token 参数传入 GitHub Personal Access Token")
+        log_err("未找到 GitHub Token，请设置环境变量 GITHUB_TOKEN 或传入 --token")
         return False
     return True
 
@@ -188,7 +178,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if not any([args.user, args.org, args.repo, args.auto, args.events]):
         parser.print_help()
-        print("\n❌ 错误: 请至少指定一个模式 (--user, --org, --repo, --auto 或 --events)")
+        log_err("请至少指定一个模式 (--user, --org, --repo, --auto 或 --events)")
         return 1
 
     token = args.token or os.getenv("GITHUB_TOKEN") or GITHUB_TOKEN
@@ -197,10 +187,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.events:
         if args.event_scope != "public" and not args.event_target:
-            print(f"❌ 错误: --event-scope {args.event_scope} 必须配合 --event-target 使用")
+            log_err(f"--event-scope {args.event_scope} 必须配合 --event-target 使用")
             return 1
         if args.event_scope == "repo" and "/" not in (args.event_target or ""):
-            print("❌ 错误: --event-scope repo 的 --event-target 必须为 owner/repo 格式")
+            log_err("--event-scope repo 的 --event-target 必须为 owner/repo 格式")
             return 1
 
         try:
@@ -228,13 +218,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 )
             return 0
         except KeyboardInterrupt:
-            print("\n⚠️  用户中断采集")
+            log_warn("用户中断采集")
             return 0
         except GitHubAuthError as exc:
-            print(f"\n❌ 认证失败: {exc}")
+            log_err(f"认证失败: {exc}")
             return 1
         except Exception as exc:
-            print(f"\n❌ Events 采集过程中发生错误: {exc}")
+            log_err(f"Events 采集过程中发生错误: {exc}")
             import traceback
             traceback.print_exc()
             return 1
@@ -262,14 +252,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             report_path = scanner.scan_ai_projects(max_repos=args.max_repos)
 
-        print("\n✅ 扫描完成！")
-        print(f"📄 报告已保存至: {report_path}")
+        log_info(f"报告已保存至: {report_path}")
         return 0
     except KeyboardInterrupt:
-        print("\n\n⚠️  用户中断扫描")
+        log_warn("用户中断扫描")
         return 0
     except Exception as exc:
-        print(f"\n❌ 扫描过程中发生错误: {exc}")
+        log_err(f"扫描过程中发生错误: {exc}")
         import traceback
         traceback.print_exc()
         return 1

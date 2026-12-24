@@ -33,6 +33,11 @@ class TestWorkflowsAndCLI(unittest.TestCase):
         self.assertIn("--output-dir \"$OUTPUT_DIR\"", event_wf_raw)
         self.assertNotIn("archives/", event_wf_raw)
 
+        sched_wf = yaml.safe_load((WORKFLOWS_DIR / "scheduled-scan.yml").read_text(encoding="utf-8"))
+        sched_on = sched_wf.get("on", sched_wf.get(True, {}))
+        self.assertEqual(sched_on["schedule"][0]["cron"], "0 */2 * * *")
+        self.assertEqual(sched_on["workflow_dispatch"]["inputs"]["max_repos"]["default"], 120)
+
         for wf_path in sorted(WORKFLOWS_DIR.glob("*.yml")):
             raw = wf_path.read_text(encoding="utf-8")
             parsed = yaml.safe_load(raw)

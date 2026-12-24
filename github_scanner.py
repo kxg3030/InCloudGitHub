@@ -13,6 +13,7 @@ from config import (
     MAX_REPOS_PER_SEARCH,
     SEARCH_DELAY_SECONDS,
 )
+from console_logger import log_err, log_info, log_scan, log_skip, log_wait, log_warn
 
 try:
     from github import Github, GithubException
@@ -95,7 +96,7 @@ class GitHubScanner:
         if info["remaining"] < min_remaining:
             wait_time = compute_rate_limit_wait_seconds(info["reset"])
             if wait_time > 0:
-                print(f"⚠️  GitHub {bucket} API 速率限制即将耗尽，等待 {wait_time:.0f} 秒...")
+                log_wait(f"GitHub {bucket} API 速率限制即将耗尽，等待 {wait_time:.0f} 秒...")
                 time.sleep(wait_time)
 
     def get_user_repos(self, username: str) -> List[Dict]:
@@ -117,7 +118,7 @@ class GitHubScanner:
                     )
             return repos
         except GithubException as e:
-            print(f"❌ 获取用户仓库失败: {e}")
+            log_err(f"获取用户仓库失败: {e}")
             return []
 
     def get_org_repos(self, org_name: str) -> List[Dict]:
@@ -139,7 +140,7 @@ class GitHubScanner:
                     )
             return repos
         except GithubException as e:
-            print(f"❌ 获取组织仓库失败: {e}")
+            log_err(f"获取组织仓库失败: {e}")
             return []
 
     def search_ai_repos(
@@ -154,7 +155,7 @@ class GitHubScanner:
 
         for keyword in AI_SEARCH_KEYWORDS:
             try:
-                print(f"🔍 搜索关键词: {keyword}")
+                log_scan(f"搜索关键词: {keyword}")
                 self.wait_for_rate_limit(bucket="search", min_remaining=2)
 
                 query = f"{keyword} in:file"
@@ -172,7 +173,7 @@ class GitHubScanner:
 
                     if skip_filter and skip_filter(repo.full_name):
                         skipped_count += 1
-                        print(f"  ⏭️  跳过已扫描: {repo.full_name}")
+                        log_skip(f"  -> 已扫描: {repo.full_name}")
                         continue
 
                     all_repos.append(
@@ -189,17 +190,17 @@ class GitHubScanner:
                 time.sleep(SEARCH_DELAY_SECONDS)
 
                 if len(all_repos) >= max_repos:
-                    print(
-                        f"✅ 已找到 {len(all_repos)} 个未扫描的仓库（跳过了 {skipped_count} 个已扫描的）"
+                    log_info(
+                        f"已找到 {len(all_repos)} 个未扫描的仓库（跳过 {skipped_count} 个已扫描）"
                     )
                     break
 
             except GithubException as e:
-                print(f"⚠️  搜索 '{keyword}' 时出错: {e}")
+                log_warn(f"搜索 '{keyword}' 时出错: {e}")
                 continue
 
         if skipped_count > 0 and len(all_repos) < max_repos:
-            print(f"ℹ️  找到 {len(all_repos)} 个未扫描的仓库（跳过了 {skipped_count} 个已扫描的）")
+            log_info(f"找到 {len(all_repos)} 个未扫描的仓库（跳过 {skipped_count} 个已扫描）")
 
         return all_repos
 
@@ -217,9 +218,9 @@ class GitHubScanner:
             repo = self._get_repo(repo_full_name)
         except GithubException as e:
             if e.status == 403:
-                print("  ⏭️  跳过: 无权访问 (403 Forbidden)")
+                log_skip("  -> 无权访问 (403 Forbidden)")
             else:
-                print(f"⚠️  获取仓库元数据失败: {e}")
+                log_warn(f"获取仓库元数据失败: {e}")
             return []
 
         if not path:
@@ -247,7 +248,7 @@ class GitHubScanner:
             except GithubException as e:
                 # 空仓库 (409) 或无权访问 (403/404) 直接返回，其他情况降级递归
                 if e.status in (403, 404, 409):
-                    print(f"  ⏭️  跳过仓库文件树 ({e.status})")
+                    log_skip(f"  -> 跳过仓库文件树 ({e.status})")
                     return []
 
         return self._get_repo_files_recursive(repo, path)
@@ -280,9 +281,9 @@ class GitHubScanner:
             return files
         except GithubException as e:
             if e.status == 403:
-                print("  ⏭️  跳过: 无权访问 (403 Forbidden)")
+                log_skip("  -> 无权访问 (403 Forbidden)")
             else:
-                print(f"⚠️  获取文件列表失败: {e}")
+                log_warn(f"获取文件列表失败: {e}")
             return []
 
     def get_file_content(self, repo_full_name: str, file_path: str) -> Optional[str]:
@@ -301,5 +302,5 @@ class GitHubScanner:
                 return None
         except GithubException as e:
             if e.status not in (403, 404):
-                print(f"⚠️  读取文件失败 {repo_full_name}/{file_path}: {e}")
+                log_warn(f"读取文件失败 {repo_full_name}/{file_path}: {e}")
             return None

@@ -17,6 +17,15 @@ from config import (
     EVENT_POLL_INTERVAL_SECONDS,
     MASK_SECRETS,
 )
+from console_logger import (
+    log_done,
+    log_hit,
+    log_idle,
+    log_info,
+    log_poll,
+    log_wait,
+    log_warn,
+)
 from event_archiver import EventArchiver
 from event_models import (
     AddedDiffLine,
@@ -259,7 +268,7 @@ class GitHubEventMonitor:
             except GitHubAuthError:
                 raise
             except GitHubEventsError as exc:
-                print(f"  ⚠️  获取 {push_event.repo_name} 变更失败，保留待后续重试: {exc}")
+                log_warn(f"获取 {push_event.repo_name} 变更失败，保留待后续重试: {exc}")
                 continue
 
             if status_tag == "rate_limited":
@@ -280,8 +289,8 @@ class GitHubEventMonitor:
             poll_stats["push_events_scanned"] += 1
             findings = self._match_added_lines(push_event, added_lines)
             if findings:
-                print(
-                    f"  🚨 [{push_event.repo_name}] event={push_event.event_id} "
+                log_hit(
+                    f"  -> [{push_event.repo_name}] event={push_event.event_id} "
                     f"head={push_event.head[:8]} 命中 {len(findings)} 条敏感信息"
                 )
                 batch_findings.extend(findings)
@@ -334,7 +343,7 @@ class GitHubEventMonitor:
         prev_sigterm = None
         if install_signal_handlers:
             def _handle_stop(signum, _frame):
-                print(f"\n🛑 收到停止信号 ({signum})，正在安全落盘并退出...")
+                log_warn(f"收到停止信号 ({signum})，正在安全落盘并退出...")
                 self.request_stop()
 
             try:
@@ -365,8 +374,8 @@ class GitHubEventMonitor:
         consecutive_errors = 0
         stop_reason = "completed"
 
-        print(
-            f"🚀 启动 GitHub Events 采集监控 | scope={self.scope_key} | "
+        log_info(
+            f"启动 GitHub Events 采集监控 | scope={self.scope_key} | "
             f"mode={'once' if once else ('continuous' if continuous else f'window:{duration_minutes}m')} | "
             f"mask_secrets={self.mask_secrets}"
         )
@@ -402,11 +411,11 @@ class GitHubEventMonitor:
                 except GitHubEventsError as exc:
                     consecutive_errors += 1
                     backoff = min(5 * (2 ** (consecutive_errors - 1)), 120)
-                    print(f"⚠️  轮询异常 (第 {consecutive_errors} 次): {exc}")
+                    log_warn(f"轮询异常 (第 {consecutive_errors} 次): {exc}")
                     if once or (deadline is not None and self._monotonic() + backoff >= deadline):
                         stop_reason = "network_error"
                         break
-                    print(f"⏳ 退避等待 {backoff} 秒后重试...")
+                    log_wait(f"退避等待 {backoff} 秒后重试...")
                     self._sleep(backoff)
                     continue
 
@@ -419,15 +428,16 @@ class GitHubEventMonitor:
                     run_report_path = Path(stats["report_path"])
 
                 if stats["not_modified"]:
-                    print(
-                        f"💤 [第 {polls_completed} 轮] 304 Not Modified（无新事件，不消耗核心配额，"
+                    log_idle(
+                        f"[第 {polls_completed} 轮] 304 Not Modified（无新事件，不消耗核心配额，"
                         f"剩余配额: {stats['rate_limit_remaining']}）"
                     )
                 else:
-                    print(
-                        f"📡 [第 {polls_completed} 轮] 拉取事件 {stats['raw_events_seen']} 条 | "
+                    log_poll(
+                        f"[第 {polls_completed} 轮] 拉取事件 {stats['raw_events_seen']} 条 | "
                         f"扫描 Push {stats['push_events_scanned']} | 跳过 {stats['push_events_skipped']} | "
-                        f"新归档命中 {stats['written_count']} | 剩余配额: {stats['rate_limit_remaining']}"
+                        f"新归档命中 {stats['written_count']} | 剩余配额: {stats['rate_limit_remaining']}",
+                        has_hits=stats["written_count"] > 0,
                     )
 
                 if once:
@@ -444,10 +454,10 @@ class GitHubEventMonitor:
                         stats["retry_after"],
                     )
                     if deadline is not None and self._monotonic() + wait_sec >= deadline:
-                        print(f"⚠️  触发速率限制，剩余窗口不足等待 {wait_sec:.0f}s，提前安全结束本轮")
+                        log_warn(f"触发速率限制，剩余窗口不足等待 {wait_sec:.0f}s，提前安全结束本轮")
                         stop_reason = "rate_limited_window_exit"
                         break
-                    print(f"⚠️  触发速率限制，休眠 {wait_sec:.0f} 秒后继续...")
+                    log_wait(f"触发速率限制，休眠 {wait_sec:.0f} 秒后继续...")
                     self._sleep(wait_sec)
                     continue
 
@@ -506,9 +516,10 @@ class GitHubEventMonitor:
             self.archiver.write_run_summary(run_summary, summary_json_path)
 
         report_hint = f" | 报告: {run_report_path}" if run_report_path else ""
-        print(
-            f"\n✅ Events 采集结束 ({stop_reason}) | 轮询 {polls_completed} 次 | "
+        log_done(
+            f"Events 采集结束 ({stop_reason}) | 轮询 {polls_completed} 次 | "
             f"扫描 Push {total_push_scanned} 次 | 新归档 {total_written} 条 "
-            f"(高危 {high_count}, 中危 {medium_count}){report_hint}"
+            f"(高危 {high_count}, 中危 {medium_count}){report_hint}",
+            has_hits=total_written > 0,
         )
         return run_summary

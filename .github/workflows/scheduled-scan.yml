@@ -1,17 +1,17 @@
-# 定位选型：每天自动捞历史存量 AI 仓库做全仓扫描（通过 Code Search + Git Trees API，按次输出至 scan_reports/）
+# 定位选型：每 2 小时自动捞历史存量 AI 仓库做全仓扫描（单轮最多 120 个仓库，输出至 scan_reports/scan_resp_report_*.txt）
 name: AI API Key Scanner - Scheduled Scan
 
 on:
   schedule:
-    # 每天 UTC 02:00（北京时间 10:00）
-    - cron: '0 2 * * *'
+    # 每 2 小时整点执行一轮（每天 12 轮）
+    - cron: '0 */2 * * *'
   workflow_dispatch:
     inputs:
       max_repos:
         description: '最大扫描仓库数'
         required: false
         type: number
-        default: 50
+        default: 120
       mask_secrets:
         description: '是否启用密钥脱敏（默认不脱敏）'
         required: false
@@ -57,11 +57,12 @@ jobs:
           PYTHONUNBUFFERED: '1'
           GITHUB_TOKEN: ${{ secrets.GH_SCAN_TOKEN }}
           OUTPUT_DIR: ./scan_reports
-          MAX_REPOS: ${{ github.event.inputs.max_repos || '50' }}
-          MASK_SECRETS_FLAG: ${{ github.event.inputs.mask_secrets || 'false' }}
+          MAX_REPOS: ${{ github.event_name == 'schedule' && '120' || inputs.max_repos }}
+          MASK_SECRETS_FLAG: ${{ github.event_name == 'schedule' && 'false' || inputs.mask_secrets }}
         run: |
           set -o pipefail
           mkdir -p scan_reports
+          MAX_REPOS="${MAX_REPOS:-120}"
           EXTRA_ARGS=""
           if [ "$MASK_SECRETS_FLAG" = "true" ]; then
             EXTRA_ARGS="--mask-secrets"

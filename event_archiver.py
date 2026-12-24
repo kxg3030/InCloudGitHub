@@ -14,6 +14,7 @@ from config import (
     EVENT_CURSOR_MAX_IDS,
     OUTPUT_DIR,
 )
+from console_logger import log_warn
 from event_models import EventCursorState, EventFinding, utc_now_iso
 from report_generator import ReportGenerator
 
@@ -91,7 +92,7 @@ class EventArchiver:
                 if isinstance(data, dict) and isinstance(data.get("scopes"), dict):
                     return data
             except Exception as exc:
-                print(f"⚠️  加载事件游标失败 ({exc})，将初始化空游标")
+                log_warn(f"加载事件游标失败 ({exc})，将初始化空游标")
         return {"version": 1, "scopes": {}, "updated_at": None}
 
     def load_cursor(self, scope_key: str) -> EventCursorState:

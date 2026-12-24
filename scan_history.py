@@ -6,6 +6,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
+from console_logger import log_info, log_warn
 
 
 class ScanHistory:
@@ -36,9 +37,9 @@ class ScanHistory:
                     data = json.load(f)
                 if isinstance(data, dict) and isinstance(data.get("repos"), dict):
                     return data
-                print("⚠️  扫描历史结构异常，将重新初始化")
+                log_warn("扫描历史结构异常，将重新初始化")
             except Exception as e:
-                print(f"⚠️  加载扫描历史失败: {e}，将创建新历史记录")
+                log_warn(f"加载扫描历史失败: {e}，将创建新历史记录")
         return {"repos": {}, "total_scanned": 0, "last_updated": None}
 
     def _save_history(self):
@@ -52,7 +53,7 @@ class ScanHistory:
                 os.fsync(f.fileno())
             os.replace(tmp_file, self.history_file)
         except Exception as e:
-            print(f"⚠️  保存扫描历史失败: {e}")
+            log_warn(f"保存扫描历史失败: {e}")
             if tmp_file.exists():
                 try:
                     tmp_file.unlink()
@@ -94,7 +95,7 @@ class ScanHistory:
     def clear_history(self):
         self.history = {"repos": {}, "total_scanned": 0, "last_updated": None}
         self._save_history()
-        print("✅ 扫描历史已清空")
+        log_info("扫描历史已清空")
 
     def remove_repo(self, repo_full_name: str):
         if repo_full_name in self.history["repos"]:
@@ -102,9 +103,9 @@ class ScanHistory:
             self.history["total_scanned"] = len(self.history["repos"])
             self.history["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self._save_history()
-            print(f"✅ 已从历史记录中移除: {repo_full_name}")
+            log_info(f"已从历史记录中移除: {repo_full_name}")
         else:
-            print(f"⚠️  仓库不在历史记录中: {repo_full_name}")
+            log_warn(f"仓库不在历史记录中: {repo_full_name}")
 
     def get_statistics(self) -> Dict:
         total_findings = sum(
@@ -125,9 +126,8 @@ class ScanHistory:
 
     def print_statistics(self):
         stats = self.get_statistics()
-        print("\n📊 扫描历史统计:")
-        print(f"   总扫描仓库数: {stats['total_scanned']}")
-        print(f"   发现问题总数: {stats['total_findings']}")
-        print(f"   有问题的仓库: {stats['repos_with_findings']}")
-        if stats["last_updated"]:
-            print(f"   最后更新时间: {stats['last_updated']}")
+        log_info(
+            f"扫描历史统计 | 总仓库: {stats['total_scanned']} | "
+            f"总命中: {stats['total_findings']} | 有问题仓库: {stats['repos_with_findings']} | "
+            f"最后更新: {stats['last_updated'] or 'N/A'}"
+        )

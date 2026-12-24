@@ -4,6 +4,7 @@
 import time
 from datetime import datetime
 from typing import Dict, List, Optional
+from console_logger import log_done, log_err, log_hit, log_info, log_ok, log_scan, log_skip, log_warn
 from github_scanner import GitHubScanner
 from report_generator import ReportGenerator
 from scan_history import ScanHistory
@@ -54,9 +55,11 @@ class CloudScanner:
     def _check_timeout(self, current_idx: int, total_repos: int) -> bool:
         if self._is_timeout():
             elapsed_minutes = (time.time() - self.scan_start_time) / 60
-            print(f"\n⏰ 扫描超时（已运行 {elapsed_minutes:.1f} 分钟）")
-            print(f"✅ 已完成 {current_idx}/{total_repos} 个仓库的扫描")
-            print(f"💾 已保存前面的扫描数据，剩余 {total_repos - current_idx} 个仓库将在下次扫描时处理")
+            log_warn(f"扫描超时（已运行 {elapsed_minutes:.1f} 分钟）")
+            log_info(
+                f"已完成 {current_idx}/{total_repos} 个仓库的扫描，"
+                f"剩余 {total_repos - current_idx} 个将在下次扫描时处理"
+            )
             return True
         return False
 
@@ -66,7 +69,7 @@ class CloudScanner:
         scan_start_time: datetime,
         scan_type: str,
     ) -> str:
-        print("\n📝 生成报告...")
+        log_info("生成报告...")
         report_path = self.report_generator.generate_report(
             all_findings,
             scan_start_time,
@@ -81,29 +84,33 @@ class CloudScanner:
         if self.summary_json_path:
             self.report_generator.write_run_summary(run_summary, self.summary_json_path)
 
-        summary_text = self.report_generator.generate_summary(report_path, len(all_findings))
-        print(summary_text)
+        log_done(
+            f"扫描完成 | 命中数: {len(all_findings)} | 报告文件: {report_path}",
+            has_hits=len(all_findings) > 0,
+        )
         return report_path
 
     def scan_user(self, username: str) -> str:
         """扫描指定用户的所有公开仓库"""
-        print(f"🚀 开始扫描用户: {username}")
+        log_info(f"开始扫描用户: {username}")
         scan_start_time = datetime.now()
         self.scan_start_time = time.time()
 
         repos = self.github_scanner.get_user_repos(username)
-        print(f"📦 找到 {len(repos)} 个公开仓库")
+        log_info(f"找到 {len(repos)} 个公开仓库")
 
         repos_to_scan, skipped_count = self._filter_scanned_repos(repos)
         if skipped_count > 0:
-            print(f"⏭️  跳过 {skipped_count} 个已扫描的仓库")
-            print(f"📦 需要扫描 {len(repos_to_scan)} 个新仓库")
+            log_skip(f"跳过 {skipped_count} 个已扫描的仓库")
+            log_info(f"需要扫描 {len(repos_to_scan)} 个新仓库")
 
         all_findings: List[Dict] = []
+        total = len(repos_to_scan)
+        width = len(str(max(total, 1)))
         for idx, repo in enumerate(repos_to_scan, 1):
-            if self._check_timeout(idx - 1, len(repos_to_scan)):
+            if self._check_timeout(idx - 1, total):
                 break
-            print(f"🔍 [{idx}/{len(repos_to_scan)}] 扫描仓库: {repo['full_name']}")
+            log_scan(f"[{idx:>{width}}/{total}] {repo['full_name']}")
             findings = self._scan_repository(repo, scan_type=f"user:{username}")
             all_findings.extend(findings)
 
@@ -111,23 +118,25 @@ class CloudScanner:
 
     def scan_organization(self, org_name: str) -> str:
         """扫描指定组织的所有公开仓库"""
-        print(f"🚀 开始扫描组织: {org_name}")
+        log_info(f"开始扫描组织: {org_name}")
         scan_start_time = datetime.now()
         self.scan_start_time = time.time()
 
         repos = self.github_scanner.get_org_repos(org_name)
-        print(f"📦 找到 {len(repos)} 个公开仓库")
+        log_info(f"找到 {len(repos)} 个公开仓库")
 
         repos_to_scan, skipped_count = self._filter_scanned_repos(repos)
         if skipped_count > 0:
-            print(f"⏭️  跳过 {skipped_count} 个已扫描的仓库")
-            print(f"📦 需要扫描 {len(repos_to_scan)} 个新仓库")
+            log_skip(f"跳过 {skipped_count} 个已扫描的仓库")
+            log_info(f"需要扫描 {len(repos_to_scan)} 个新仓库")
 
         all_findings: List[Dict] = []
+        total = len(repos_to_scan)
+        width = len(str(max(total, 1)))
         for idx, repo in enumerate(repos_to_scan, 1):
-            if self._check_timeout(idx - 1, len(repos_to_scan)):
+            if self._check_timeout(idx - 1, total):
                 break
-            print(f"🔍 [{idx}/{len(repos_to_scan)}] 扫描仓库: {repo['full_name']}")
+            log_scan(f"[{idx:>{width}}/{total}] {repo['full_name']}")
             findings = self._scan_repository(repo, scan_type=f"org:{org_name}")
             all_findings.extend(findings)
 
@@ -135,8 +144,7 @@ class CloudScanner:
 
     def scan_ai_projects(self, max_repos: int = 50) -> str:
         """自动搜索并扫描 AI 相关项目"""
-        print("🚀 开始自动搜索 AI 相关项目")
-        print(f"🎯 目标: 找到并扫描 {max_repos} 个未扫描的仓库")
+        log_info(f"开始自动搜索 AI 相关项目（目标: {max_repos} 个未扫描仓库）")
         scan_start_time = datetime.now()
         self.scan_start_time = time.time()
 
@@ -147,13 +155,15 @@ class CloudScanner:
             max_repos=max_repos,
             skip_filter=is_scanned if self.skip_scanned else None,
         )
-        print(f"📦 找到 {len(repos_to_scan)} 个待扫描的仓库")
+        log_info(f"找到 {len(repos_to_scan)} 个待扫描的仓库")
 
         all_findings: List[Dict] = []
+        total = len(repos_to_scan)
+        width = len(str(max(total, 1)))
         for idx, repo in enumerate(repos_to_scan, 1):
-            if self._check_timeout(idx - 1, len(repos_to_scan)):
+            if self._check_timeout(idx - 1, total):
                 break
-            print(f"🔍 [{idx}/{len(repos_to_scan)}] 扫描仓库: {repo['full_name']}")
+            log_scan(f"[{idx:>{width}}/{total}] {repo['full_name']}")
             findings = self._scan_repository(repo, scan_type="auto:ai-projects")
             all_findings.extend(findings)
 
@@ -161,7 +171,7 @@ class CloudScanner:
 
     def scan_single_repo(self, repo_full_name: str) -> str:
         """扫描单个仓库"""
-        print(f"🚀 开始扫描仓库: {repo_full_name}")
+        log_scan(f"单个仓库: {repo_full_name}")
         scan_start_time = datetime.now()
         self.scan_start_time = time.time()
 
@@ -221,19 +231,19 @@ class CloudScanner:
             findings = self.secret_detector.filter_high_confidence(findings)
 
             if findings:
-                print(f"  ⚠️  发现 {len(findings)} 个潜在问题")
+                log_hit(f"  -> 发现 {len(findings)} 个潜在问题")
             else:
-                print("  ✅ 未发现明显问题")
+                log_ok("  -> 未发现明显问题")
 
             self.scan_history.mark_as_scanned(repo_name, len(findings), scan_type)
 
         except Exception as e:
             error_msg = str(e)
             if "403" in error_msg or "Forbidden" in error_msg:
-                print("  ⏭️  跳过: 无权访问")
+                log_skip("  -> 无权访问")
                 self.scan_history.mark_as_scanned(repo_name, 0, f"{scan_type}:forbidden")
             else:
-                print(f"  ❌ 扫描失败: {e}")
+                log_err(f"  -> 扫描失败: {e}")
                 self.scan_history.mark_as_scanned(repo_name, 0, f"{scan_type}:failed")
 
         return findings

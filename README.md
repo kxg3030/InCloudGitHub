@@ -79,7 +79,7 @@ python scan_github.py --repo owner/repo_name --output-dir ./custom_reports
 | 工作流文件 | 触发方式 | 用途 |
 |---|---|---|
 | [.github/workflows/event-monitor.yml](.github/workflows/event-monitor.yml) | 每小时整点接力 + 手动 | 每轮持续 55 分钟监听 GitHub Events API 新推送（不限条数），统一输出至 `scan_reports/scan_event_report_*.txt`（不创建 Issue） |
-| [.github/workflows/scheduled-scan.yml](.github/workflows/scheduled-scan.yml) | 每天 UTC 02:00 + 手动 | 每日自动搜索并全仓扫描 AI 仓库，提交精简报告至 `scan_reports/`（不创建 Issue） |
+| [.github/workflows/scheduled-scan.yml](.github/workflows/scheduled-scan.yml) | 每 2 小时定时 + 手动 | 每轮自动搜索并全仓扫描最多 120 个 AI 仓库，提交精简报告至 `scan_reports/scan_resp_report_*.txt`（不创建 Issue） |
 | [.github/workflows/manual-scan.yml](.github/workflows/manual-scan.yml) | 仅手动触发 | 按需扫描指定用户、组织、单仓或自动搜索项目（不创建 Issue） |
 
 ---
