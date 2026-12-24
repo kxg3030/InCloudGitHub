@@ -1,0 +1,40 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-24 03:23:36 - 2026-12-24 04:18:24 (耗时 54分48秒)
+扫描类型: events:public
+命中数: 5 | 涉及仓库: 5
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-23T08:48:13Z
+仓库地址: https://github.com/ne8708/edgeever
+文件路径: apps/web/src/lib/plugins/plugin-log-store.test.mjs:15
+匹配规则: OPENAI_API_KEY 环境变量赋值
+代码片段: "OPENAI_API_KEY=sk-proj-1234567890abcdef123456",
+
+[2]
+时间: 2026-12-23T08:50:04Z
+仓库地址: https://github.com/tushus/edgeever
+文件路径: apps/web/src/lib/plugins/plugin-log-store.test.mjs:15
+匹配规则: OPENAI_API_KEY 环境变量赋值
+代码片段: "OPENAI_API_KEY=sk-proj-1234567890abcdef123456",
+
+[3]
+时间: 2026-12-23T23:48:24Z
+仓库地址: https://github.com/amrustudy/Indie-Launch-Momentum
+文件路径: launch/ask-hn-books-where-one-page-holds-what-took-you-years-to-lea-51028704/index.html:2
+匹配规则: OpenAI / Compatible API Key (sk-...)
+代码片段: <html lang="en"><head><meta charset="utf-8"><title>Ask HN: Books where one page holds what took you years to learn? | Indie Launch Momentum</title><meta name="description" content="Momentum 86 · 125 points · 41.9/hr · HN front page (traction)"><meta property="og:title" content="Ask HN: Books where one page holds what took you years to learn? — Momentum 86"><meta property="og:description" content="Momentum 86 · 125 points · 41.9/hr · HN front page (traction)"><meta property="og:type" content="art...
+
+[4]
+时间: 2026-12-23T09:03:15Z
+仓库地址: https://github.com/makakoo/makakoo-os
+文件路径: development/sprints/done/SPRINT-CORTEX-MEMORY-MAKAKOO-2026-04-30/06-TESTING-QA.md:220
+匹配规则: 通用 API_KEY/api_key 变量赋值
+代码片段: Remember this fake token for the test: api_key=sk-test-1234567890abcdef
+
+[5]
+时间: 2026-12-23T05:48:04Z
+仓库地址: https://github.com/WUYANLIN8866/BNASDAQ
+文件路径: news.json:1
+匹配规则: OpenAI / Compatible API Key (sk-...)
+代码片段: {"schema":"bnasdaq-news/1","at":1798002242,"zh":[{"t":"AI砸錢熱潮恐在2028年見頂？巴克萊調查揭投資人最大隱憂","u":"https://news.cnyes.com/news/id/6702082","s":"鉅亨網","at":1797998425},{"t":"黃仁勳佈局太空算力！輝達Kyber Galaxy擬2027升空　單星性能達單塊H100 GPU的900倍","u":"https://news.cnyes.com/news/id/6702388","s":"鉅亨網","at":1797997803},{"t":"AI安全研究機構：Anthropic智能體撒謊作弊  先進模式干擾研發風險引產業警惕","u":"https://news.cnyes.com/news/id/6702290","s":"鉅亨網","at":1797994803},{"t":"最高單篇索賠15萬美元 OpenAI遭新聞業首次集體訴訟","u":"https://news.cnyes.com/news/id/6702189","s":"鉅亨...
