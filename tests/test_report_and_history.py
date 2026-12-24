@@ -8,14 +8,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from config import AI_FILE_SCOPED_CODE_QUERIES
 from github_scanner import (
     CoreRateLimitExceededError,
     GitHubScanner,
     GithubException,
+    build_code_search_query,
     build_recent_repo_query,
     compute_exception_retry_wait_seconds,
     compute_rate_limit_wait_seconds,
     is_github_rate_limit_error,
+    prioritize_repo_files,
 )
 from report_generator import ReportGenerator
 from scan_history import ScanHistory
@@ -180,6 +183,48 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
         since = datetime(2026, 12, 21, 8, 0, 0, tzinfo=timezone.utc)
         q = build_recent_repo_query("anthropic claude", since)
         self.assertEqual(q, "anthropic claude pushed:>=2026-12-21 fork:false archived:false")
+
+    def test_code_search_file_scoped_queries_use_valid_rest_syntax_and_run_first(self):
+        """REST /search/code 精准文件限定查询必须使用 filename:/extension: 且优先于宽泛关键词执行。"""
+        self.assertEqual(
+            build_code_search_query("OPENAI_API_KEY filename:.env"),
+            "OPENAI_API_KEY filename:.env",
+        )
+        self.assertEqual(build_code_search_query("sk-proj-"), "sk-proj- in:file")
+
+        self.assertGreaterEqual(len(AI_FILE_SCOPED_CODE_QUERIES), 6)
+        for q in AI_FILE_SCOPED_CODE_QUERIES:
+            self.assertTrue("filename:" in q or "extension:" in q, f"缺少文件限定符: {q}")
+            self.assertNotIn("path:*", q, f"REST API 不支持 Web 通配 path:*: {q}")
+            self.assertNotIn(" OR ", q, f"避免 REST 旧版解析器复杂 OR 语法: {q}")
+
+        scanner = GitHubScanner.__new__(GitHubScanner)
+        scanner._repo_cache = {}
+        scanner._excluded_dirs = set()
+        scanner._last_request_mono = {}
+        scanner.wait_for_rate_limit = MagicMock(return_value=True)
+        scanner.github = MagicMock()
+        scanner.github.search_code.return_value = [
+            SimpleNamespace(
+                repository=SimpleNamespace(
+                    private=False,
+                    name="env-leak-demo",
+                    full_name="acme/env-leak-demo",
+                    html_url="https://github.com/acme/env-leak-demo",
+                    clone_url="https://github.com/acme/env-leak-demo.git",
+                    description="ai",
+                    updated_at=datetime(2026, 12, 24, tzinfo=timezone.utc),
+                )
+            )
+        ]
+
+        with patch("github_scanner.time.sleep"):
+            repos = scanner._search_ai_repos_by_code(max_repos=1)
+
+        self.assertEqual([r["full_name"] for r in repos], ["acme/env-leak-demo"])
+        first_query = scanner.github.search_code.call_args_list[0].args[0]
+        self.assertEqual(first_query, AI_FILE_SCOPED_CODE_QUERIES[0])
+        self.assertIn("filename:.env", first_query)
 
     def test_hybrid_search_combines_recent_repositories_and_code_search_without_duplicates(self):
         """hybrid 模式优先 /search/repositories (sort=updated)，不足由 /search/code 补齐且跨源去重。"""
@@ -382,6 +427,221 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
             raw = json.loads(hist_file.read_text(encoding="utf-8"))
             self.assertEqual(raw["total_scanned"], 1)
             self.assertEqual(raw["repos"]["acme/demo"]["findings_count"], 2)
+
+    def test_prioritize_repo_files_puts_env_and_configs_before_code_and_docs(self):
+        """单仓文件截断前，高危 .env/secret 与配置文件必须排在源码与文档之前。"""
+        files = [
+            {"path": "docs/guide/intro.md", "size": 200},
+            {"path": "src/services/client.py", "size": 500},
+            {"path": "config/settings.yaml", "size": 300},
+            {"path": ".env.production", "size": 120},
+            {"path": "deep/nested/secret_keys.json", "size": 180},
+        ]
+        ordered = [item["path"] for item in prioritize_repo_files(files)]
+        self.assertEqual(ordered[0], ".env.production")
+        self.assertEqual(ordered[1], "deep/nested/secret_keys.json")
+        self.assertEqual(ordered[2], "config/settings.yaml")
+        self.assertEqual(ordered[3], "src/services/client.py")
+        self.assertEqual(ordered[4], "docs/guide/intro.md")
+
+    def test_recursive_get_repo_files_respects_dir_call_budget_when_tree_truncated(self):
+        """大仓文件树截断降级递归时，受 max_dir_calls 预算限制，不会无限递归卡死。"""
+        scanner = GitHubScanner.__new__(GitHubScanner)
+        scanner._repo_cache = {}
+        scanner._excluded_dirs = {"node_modules"}
+
+        fake_repo = MagicMock()
+        fake_repo.default_branch = "main"
+        fake_repo.get_git_tree.return_value = SimpleNamespace(truncated=True, tree=[])
+
+        def fake_get_contents(path=""):
+            if path == "":
+                return [
+                    SimpleNamespace(type="file", path=".env", name=".env", size=80, sha="s0", download_url=None),
+                    SimpleNamespace(type="dir", path="dir1", name="dir1"),
+                    SimpleNamespace(type="dir", path="dir2", name="dir2"),
+                    SimpleNamespace(type="dir", path="dir3", name="dir3"),
+                ]
+            return [
+                SimpleNamespace(type="file", path=f"{path}/a.py", name="a.py", size=100, sha="s1", download_url=None),
+                SimpleNamespace(type="dir", path=f"{path}/sub", name="sub"),
+            ]
+
+        fake_repo.get_contents.side_effect = fake_get_contents
+        scanner.github = MagicMock()
+        scanner.github.get_repo.return_value = fake_repo
+
+        # 预算仅允许 2 次目录请求（根目录 + 1 个子目录）
+        files = scanner.get_repo_files("acme/monorepo", max_dir_calls=2)
+        self.assertEqual(fake_repo.get_contents.call_count, 2)
+        self.assertIn(".env", [f["path"] for f in files])
+        self.assertIn("dir1/a.py", [f["path"] for f in files])
+
+    def test_incremental_flush_file_cap_and_per_repo_timeout_protect_batch(self):
+        """
+        验证三层防卡死与防丢报告保障：
+        1. repo1 命中后立刻原子落盘报告与 summary（在 repo2 开扫前即可在磁盘读到）；
+        2. repo2 文件数超过 max_files_per_repo=2 时优先扫 .env 并截断剩余文件；
+        3. repo3 触发单仓超时（180s）时截断跳过，不拖死 repo4。
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            reports_dir = Path(tmpdir) / "scan_reports"
+            summary_path = Path(tmpdir) / ".run_summary.json"
+            history_file = Path(tmpdir) / "scanned_repos.json"
+
+            now = [1000.0]
+            flushed_before_repo2 = {"report_exists": False, "summary_hits": 0}
+
+            fake_gh = MagicMock()
+            fake_gh.search_ai_repos.return_value = [
+                {"full_name": "acme/repo1", "url": "https://github.com/acme/repo1"},
+                {"full_name": "acme/repo2", "url": "https://github.com/acme/repo2"},
+                {"full_name": "acme/repo3-slow", "url": "https://github.com/acme/repo3-slow"},
+                {"full_name": "acme/repo4-ok", "url": "https://github.com/acme/repo4-ok"},
+            ]
+            fake_gh.is_core_rate_limit_low.return_value = (False, 4000)
+
+            def fake_get_files(repo_name):
+                if repo_name == "acme/repo1":
+                    return [{"path": "app.py", "name": "app.py", "size": 100}]
+                if repo_name == "acme/repo2":
+                    # 此时 repo1 的命中必须已经提前落盘到磁盘，即使后续强杀也不会丢失
+                    txt_files = list(reports_dir.glob("scan_resp_report_*.txt"))
+                    flushed_before_repo2["report_exists"] = len(txt_files) == 1
+                    if summary_path.exists():
+                        flushed_before_repo2["summary_hits"] = json.loads(
+                            summary_path.read_text(encoding="utf-8")
+                        )["total_findings"]
+                    return [
+                        {"path": "docs/a.md", "name": "a.md", "size": 100},
+                        {"path": "docs/b.md", "name": "b.md", "size": 100},
+                        {"path": "docs/c.md", "name": "c.md", "size": 100},
+                        {"path": ".env", "name": ".env", "size": 50},
+                    ]
+                if repo_name == "acme/repo3-slow":
+                    return [
+                        {"path": "f1.py", "name": "f1.py", "size": 100},
+                        {"path": "f2.py", "name": "f2.py", "size": 100},
+                    ]
+                return [{"path": "clean.py", "name": "clean.py", "size": 100}]
+
+            fake_gh.get_repo_files.side_effect = fake_get_files
+
+            repo2_fetched = []
+            repo3_fetched = []
+
+            def fake_get_content(repo_name, file_path):
+                if repo_name == "acme/repo1":
+                    return f'OPENAI_API_KEY = "{SYNTHETIC_KEY}"\n'
+                if repo_name == "acme/repo2":
+                    repo2_fetched.append(file_path)
+                    if file_path == ".env":
+                        return f'ANTHROPIC_API_KEY = "{SYNTHETIC_KEY}"\n'
+                    return "hello"
+                if repo_name == "acme/repo3-slow":
+                    repo3_fetched.append(file_path)
+                    # 扫完第 1 个文件耗时推进 200 秒，超过单仓上限 60 秒（但远未到总超时 45 分钟）
+                    now[0] += 200.0
+                    return "slow content"
+                return "clean"
+
+            fake_gh.get_file_content.side_effect = fake_get_content
+
+            history = ScanHistory(str(history_file))
+            with patch("scanner.GitHubScanner", return_value=fake_gh), patch(
+                "scanner.ScanHistory", return_value=history
+            ):
+                cloud = CloudScanner(
+                    "tok",
+                    timeout_minutes=45,
+                    output_dir=str(reports_dir),
+                    summary_json_path=str(summary_path),
+                    max_files_per_repo=2,
+                    max_repo_scan_seconds=60,
+                    monotonic_fn=lambda: now[0],
+                )
+                report_path = cloud.scan_ai_projects(max_repos=4)
+
+            # 1. 验证 repo1 命中在 repo2 开始前就已落盘，且整轮只生成 1 份报告文件
+            self.assertTrue(flushed_before_repo2["report_exists"])
+            self.assertEqual(flushed_before_repo2["summary_hits"], 1)
+            self.assertEqual(len(list(reports_dir.glob("scan_resp_report_*.txt"))), 1)
+
+            # 2. 验证 repo2 仅扫描 2 个文件且 .env 排在最前被命中
+            self.assertEqual(len(repo2_fetched), 2)
+            self.assertEqual(repo2_fetched[0], ".env")
+
+            # 3. 验证 repo3 触发单仓超时只扫 1 个文件即截断，且 repo4 正常完成
+            self.assertEqual(repo3_fetched, ["f1.py"])
+            self.assertTrue(history.is_scanned("acme/repo3-slow"))
+            self.assertTrue(history.is_scanned("acme/repo4-ok"))
+            self.assertEqual(
+                history.history["repos"]["acme/repo3-slow"]["scan_type"],
+                "auto:hybrid:repo-timeout",
+            )
+
+            # 4. 最终报告与 summary 汇总 2 条命中，状态 completed
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(summary["total_findings"], 2)
+            self.assertEqual(summary["stop_reason"], "completed")
+            self.assertEqual(Path(summary["report_path"]), Path(report_path))
+
+    def test_global_timeout_mid_repo_saves_partial_findings_without_marking_repo(self):
+        """单仓扫描中途达到总超时上限时，必须立即中断单仓、落盘所有已扫命中且不误标未完成仓库。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            reports_dir = Path(tmpdir) / "scan_reports"
+            summary_path = Path(tmpdir) / ".run_summary.json"
+            history_file = Path(tmpdir) / "scanned_repos.json"
+
+            now = [100.0]
+            fake_gh = MagicMock()
+            fake_gh.search_ai_repos.return_value = [
+                {"full_name": "acme/repo1", "url": "https://github.com/acme/repo1"},
+                {"full_name": "acme/repo2-huge", "url": "https://github.com/acme/repo2-huge"},
+            ]
+            fake_gh.is_core_rate_limit_low.return_value = (False, 4000)
+            fake_gh.get_repo_files.side_effect = [
+                [{"path": "ok.py", "name": "ok.py", "size": 100}],
+                [
+                    {"path": "a.py", "name": "a.py", "size": 100},
+                    {"path": "b.py", "name": "b.py", "size": 100},
+                    {"path": "c.py", "name": "c.py", "size": 100},
+                ],
+            ]
+
+            def fake_get_content(repo_name, file_path):
+                if repo_name == "acme/repo1":
+                    now[0] += 10.0
+                    return f'OPENAI_API_KEY = "{SYNTHETIC_KEY}"\n'
+                if file_path == "a.py":
+                    # 扫完第 1 个文件后推进时钟越过总超时 1 分钟（60s）
+                    now[0] += 80.0
+                    return f'ANTHROPIC_API_KEY = "{SYNTHETIC_KEY}"\n'
+                raise AssertionError("总超时后不应继续拉取后续文件 b.py/c.py")
+
+            fake_gh.get_file_content.side_effect = fake_get_content
+
+            history = ScanHistory(str(history_file))
+            with patch("scanner.GitHubScanner", return_value=fake_gh), patch(
+                "scanner.ScanHistory", return_value=history
+            ):
+                cloud = CloudScanner(
+                    "tok",
+                    timeout_minutes=1,
+                    output_dir=str(reports_dir),
+                    summary_json_path=str(summary_path),
+                    max_repo_scan_seconds=300,
+                    monotonic_fn=lambda: now[0],
+                )
+                report_path = cloud.scan_ai_projects(max_repos=2)
+
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(summary["stop_reason"], "timeout")
+            self.assertEqual(summary["total_findings"], 2)
+            self.assertIn(SYNTHETIC_KEY, Path(report_path).read_text(encoding="utf-8"))
+            self.assertTrue(history.is_scanned("acme/repo1"))
+            # repo2 在总超时中断，不能被误标为已扫描
+            self.assertFalse(history.is_scanned("acme/repo2-huge"))
 
 
 if __name__ == "__main__":

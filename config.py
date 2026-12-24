@@ -27,10 +27,21 @@ EVENT_CURSOR_FILE = os.getenv("EVENT_CURSOR_FILE", "./scan_history/event_cursor.
 # 默认不做脱敏（保留可选开关用于需要脱敏的场景）
 MASK_SECRETS = _parse_bool_env("MASK_SECRETS", False)
 
-# 文件大小与 Diff 安全上限（避免大文件/大补丁导致内存膨胀）
+# 文件大小、单仓上限、超时与 Diff 安全上限（避免大仓/大文件/大补丁导致内存膨胀或超时卡死）
 MAX_FILE_SIZE_BYTES = int(os.getenv("MAX_FILE_SIZE_BYTES", 1024 * 1024))
 MAX_PATCH_CHARS = int(os.getenv("MAX_PATCH_CHARS", 512 * 1024))
 SHALLOW_CLONE_TIMEOUT_SECONDS = int(os.getenv("SHALLOW_CLONE_TIMEOUT_SECONDS", 60))
+DEFAULT_SCAN_TIMEOUT_MINUTES = int(os.getenv("SCAN_TIMEOUT_MINUTES", 45))
+MAX_FILES_PER_REPO = int(os.getenv("MAX_FILES_PER_REPO", 250))
+MAX_REPO_SCAN_SECONDS = int(os.getenv("MAX_REPO_SCAN_SECONDS", 180))
+MAX_RECURSIVE_DIR_CALLS = int(os.getenv("MAX_RECURSIVE_DIR_CALLS", 40))
+
+# 密钥随机性双引擎阈值（香农熵内置零依赖；若环境安装 tiktoken 自动启用 Betterleaks 同款 BPE Token Efficiency）
+MIN_SHANNON_ENTROPY_STRONG_PREFIX = float(os.getenv("MIN_SHANNON_ENTROPY_STRONG_PREFIX", 2.6))
+MIN_SHANNON_ENTROPY_HEX = float(os.getenv("MIN_SHANNON_ENTROPY_HEX", 3.0))
+MIN_SHANNON_ENTROPY_GENERIC = float(os.getenv("MIN_SHANNON_ENTROPY_GENERIC", 3.4))
+ENABLE_BPE_TOKEN_EFFICIENCY = _parse_bool_env("ENABLE_BPE_TOKEN_EFFICIENCY", True)
+MAX_BPE_TOKEN_EFFICIENCY = float(os.getenv("MAX_BPE_TOKEN_EFFICIENCY", 3.2))
 
 # GitHub Events API 采集配置
 GITHUB_API_BASE_URL = os.getenv("GITHUB_API_BASE_URL", "https://api.github.com")
@@ -182,6 +193,21 @@ AI_REPO_SEARCH_QUERIES = [
 # 自动模式默认发现策略：hybrid（最新活跃仓库 + Code Search 互补）/ repos / code
 AUTO_DISCOVERY_MODE = os.getenv("AUTO_DISCOVERY_MODE", "hybrid")
 RECENT_PUSH_DAYS = int(os.getenv("RECENT_PUSH_DAYS", 7))
+
+# GitHub REST /search/code 精准文件限定查询（严格遵循旧版 REST 语法：filename:/extension:，禁用仅网页版支持的 path:*.env 与括号 OR）
+AI_FILE_SCOPED_CODE_QUERIES = [
+    "OPENAI_API_KEY filename:.env",
+    "ANTHROPIC_API_KEY filename:.env",
+    "GEMINI_API_KEY filename:.env",
+    "OPENROUTER_API_KEY filename:.env",
+    "AZURE_OPENAI_API_KEY filename:.env",
+    "AWS_BEARER_TOKEN_BEDROCK filename:.env",
+    "sk-proj- extension:json",
+    "sk-ant- extension:json",
+    "sk-proj- extension:yml",
+    "sk-ant- extension:yaml",
+    "AIzaSy extension:json",
+]
 
 # GitHub 搜索关键词（高精准前缀与主流云厂商环境变量优先）
 AI_SEARCH_KEYWORDS = [

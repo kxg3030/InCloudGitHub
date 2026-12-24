@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from config import (
+    AI_FILE_SCOPED_CODE_QUERIES,
     AI_REPO_SEARCH_QUERIES,
     AI_SEARCH_KEYWORDS,
     AUTO_DISCOVERY_MODE,
@@ -16,6 +17,7 @@ from config import (
     GITHUB_TOKEN,
     MAX_CODE_SEARCH_ITEMS_PER_KEYWORD,
     MAX_FILE_SIZE_BYTES,
+    MAX_RECURSIVE_DIR_CALLS,
     MAX_REPO_SEARCH_ITEMS_PER_QUERY,
     MAX_REPOS_PER_SEARCH,
     RECENT_PUSH_DAYS,
@@ -44,6 +46,104 @@ class CoreRateLimitExceededError(RuntimeError):
         self.remaining = remaining
         self.partial_findings: List[Dict] = list(partial_findings or [])
         super().__init__(message)
+
+
+_HIGH_VALUE_FILE_MARKERS = (
+    ".env",
+    "secret",
+    "credential",
+    "token",
+    "apikey",
+    "api_key",
+    "key",
+)
+_CONFIG_FILE_MARKERS = (
+    "config",
+    "setting",
+    "docker-compose",
+    "application.",
+    "appsettings",
+)
+_CONFIG_EXTENSIONS = (
+    ".env",
+    ".yml",
+    ".yaml",
+    ".toml",
+    ".ini",
+    ".conf",
+    ".cfg",
+    ".properties",
+    ".json",
+)
+_CODE_EXTENSIONS = (
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".go",
+    ".java",
+    ".kt",
+    ".cs",
+    ".rb",
+    ".php",
+    ".rs",
+    ".sh",
+    ".ps1",
+    ".bat",
+    ".ipynb",
+)
+
+
+def prioritize_repo_files(files: List[Dict]) -> List[Dict]:
+    """
+    按密钥泄露概率对单仓文件排序（纯函数）：
+    0: .env / secret / credential / token / key 等高危文件名
+    1: 配置文件（config/settings/.yaml/.toml/.json 等）
+    2: 业务源码文件（.py/.ts/.js/.go/.ipynb 等）
+    3: 其余文本与文档文件（.md/.txt 等）
+    同优先级内按目录更浅、体积更小优先，确保大仓截断时优先覆盖最可能含密钥的文件。
+    """
+    def _sort_key(item: Dict) -> Tuple[int, int, int, str]:
+        raw_path = str(item.get("path") or "")
+        normalized = raw_path.replace("\\", "/")
+        lower_path = normalized.lower()
+        name = lower_path.rsplit("/", 1)[-1]
+        depth = normalized.count("/")
+        size = int(item.get("size") or 0)
+
+        if name.startswith(".env") or any(marker in name for marker in _HIGH_VALUE_FILE_MARKERS):
+            tier = 0
+        elif (
+            any(marker in name for marker in _CONFIG_FILE_MARKERS)
+            or any(name.endswith(ext) for ext in _CONFIG_EXTENSIONS)
+        ):
+            tier = 1
+        elif any(name.endswith(ext) for ext in _CODE_EXTENSIONS):
+            tier = 2
+        else:
+            tier = 3
+        return (tier, depth, size, lower_path)
+
+    return sorted(files, key=_sort_key)
+
+
+_CODE_SEARCH_QUALIFIERS = ("filename:", "extension:", "in:file", "path:")
+
+
+def build_code_search_query(term: str) -> str:
+    """
+    构造兼容 GitHub REST /search/code 旧版引擎的查询字符串：
+    - 已含 filename:/extension:/in:file 等限定符的精准查询直接透传；
+    - 纯关键词自动补全 `in:file`。
+    """
+    cleaned = term.strip()
+    lowered = cleaned.lower()
+    if any(q in lowered for q in _CODE_SEARCH_QUALIFIERS):
+        return cleaned
+    return f"{cleaned} in:file"
 
 
 def build_recent_repo_query(keyword: str, since_utc: datetime) -> str:
@@ -228,17 +328,34 @@ class GitHubScanner:
             "reset": fallback.reset,
         }
 
-    def wait_for_rate_limit(self, bucket: str = "core", min_remaining: int = 10):
-        """等待速率限制重置（UTC 对齐且带有界等待上限）。"""
+    def wait_for_rate_limit(
+        self,
+        bucket: str = "core",
+        min_remaining: int = 10,
+        deadline_monotonic: Optional[float] = None,
+    ) -> bool:
+        """
+        等待速率限制重置（UTC 对齐且带有界等待上限）。
+        返回 True 表示可以继续请求，返回 False 表示等待将超出 deadline_monotonic 应提前中止。
+        """
         info = self.get_rate_limit_info(bucket=bucket)
         if info["remaining"] < min_remaining:
             wait_time = compute_rate_limit_wait_seconds(info["reset"], buffer_seconds=5)
             if wait_time > 0:
+                if deadline_monotonic is not None:
+                    remaining_budget = deadline_monotonic - time.monotonic()
+                    if remaining_budget <= 0 or wait_time > remaining_budget:
+                        log_warn(
+                            f"GitHub {bucket} API 需等待 {wait_time:.0f}s 超出本轮剩余时间窗口，"
+                            "提前结束等待以保存当前结果"
+                        )
+                        return False
                 log_wait(
                     f"GitHub {bucket} API 剩余配额不足 ({info['remaining']}/{info['limit']})，"
                     f"等待 {wait_time:.0f} 秒..."
                 )
                 time.sleep(wait_time)
+        return True
 
     def get_user_repos(self, username: str) -> List[Dict]:
         """获取指定用户的所有公开仓库"""
@@ -300,6 +417,7 @@ class GitHubScanner:
         recent_days: int = RECENT_PUSH_DAYS,
         skip_filter: Optional[Callable[[str], bool]] = None,
         seen_repos: Optional[Set[str]] = None,
+        deadline_monotonic: Optional[float] = None,
     ) -> List[Dict]:
         """
         使用 GitHub /search/repositories（pushed:>= + sort=updated&order=desc）
@@ -324,11 +442,19 @@ class GitHubScanner:
         for keyword in queries:
             if len(all_repos) >= max_repos:
                 break
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                log_warn("/search/repositories 达到本轮时间窗口上限，提前结束仓库发现")
+                break
             query = build_recent_repo_query(keyword, since_utc)
             for attempt in range(2):
                 try:
                     self._throttle_bucket("search", REPO_SEARCH_DELAY_SECONDS)
-                    self.wait_for_rate_limit(bucket="search", min_remaining=2)
+                    if self.wait_for_rate_limit(
+                        bucket="search",
+                        min_remaining=2,
+                        deadline_monotonic=deadline_monotonic,
+                    ) is False:
+                        return all_repos
                     log_scan(f"最新仓库搜索: {query}")
 
                     results = self.github.search_repositories(
@@ -347,6 +473,8 @@ class GitHubScanner:
                             or inspected > MAX_REPO_SEARCH_ITEMS_PER_QUERY
                         ):
                             break
+                        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                            return all_repos
                         if repo.private or repo.full_name in seen:
                             continue
                         seen.add(repo.full_name)
@@ -364,6 +492,13 @@ class GitHubScanner:
                         rate_limit_hits += 1
                         if attempt == 0 and rate_limit_hits <= 2:
                             wait_sec = compute_exception_retry_wait_seconds(e)
+                            if deadline_monotonic is not None and (
+                                time.monotonic() + wait_sec > deadline_monotonic
+                            ):
+                                log_warn(
+                                    f"/search/repositories 限流退避 ({wait_sec:.0f}s) 超出剩余时间窗口，停止搜索"
+                                )
+                                return all_repos
                             log_wait(
                                 f"/search/repositories 触发限流，休眠 {wait_sec:.0f} 秒后重试 '{keyword}'..."
                             )
@@ -386,6 +521,7 @@ class GitHubScanner:
         max_repos: int = MAX_REPOS_PER_SEARCH,
         skip_filter: Optional[Callable[[str], bool]] = None,
         seen_repos: Optional[Set[str]] = None,
+        deadline_monotonic: Optional[float] = None,
     ) -> List[Dict]:
         """
         使用 GitHub /search/code 按高精准关键词补充候选仓库：
@@ -400,19 +536,29 @@ class GitHubScanner:
         all_repos: List[Dict] = []
         seen = seen_repos if seen_repos is not None else set()
         skipped_count = 0
-        per_keyword_quota = max(2, math.ceil(max_repos / max(len(AI_SEARCH_KEYWORDS), 1)))
+        # 精准文件限定查询（filename:.env / extension:json,yml）优先于宽泛关键词，去重保序
+        search_terms: List[str] = list(dict.fromkeys([*AI_FILE_SCOPED_CODE_QUERIES, *AI_SEARCH_KEYWORDS]))
+        per_keyword_quota = max(2, math.ceil(max_repos / max(len(search_terms), 1)))
         rate_limit_hits = 0
 
-        for keyword in AI_SEARCH_KEYWORDS:
+        for keyword in search_terms:
             if len(all_repos) >= max_repos:
+                break
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                log_warn("/search/code 达到本轮时间窗口上限，提前结束代码搜索")
                 break
             for attempt in range(2):
                 try:
                     self._throttle_bucket("code_search", CODE_SEARCH_DELAY_SECONDS)
-                    self.wait_for_rate_limit(bucket="code_search", min_remaining=1)
-                    log_scan(f"代码关键词搜索: {keyword}")
+                    if self.wait_for_rate_limit(
+                        bucket="code_search",
+                        min_remaining=1,
+                        deadline_monotonic=deadline_monotonic,
+                    ) is False:
+                        return all_repos
+                    query = build_code_search_query(keyword)
+                    log_scan(f"代码关键词搜索: {query}")
 
-                    query = f"{keyword} in:file"
                     results = self.github.search_code(query)
 
                     added_this_kw = 0
@@ -425,6 +571,8 @@ class GitHubScanner:
                             or inspected > MAX_CODE_SEARCH_ITEMS_PER_KEYWORD
                         ):
                             break
+                        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                            return all_repos
 
                         repo = code.repository
                         if repo.private or repo.full_name in seen:
@@ -444,6 +592,13 @@ class GitHubScanner:
                         rate_limit_hits += 1
                         if attempt == 0 and rate_limit_hits <= 2:
                             wait_sec = compute_exception_retry_wait_seconds(e)
+                            if deadline_monotonic is not None and (
+                                time.monotonic() + wait_sec > deadline_monotonic
+                            ):
+                                log_warn(
+                                    f"/search/code 限流退避 ({wait_sec:.0f}s) 超出剩余时间窗口，停止搜索"
+                                )
+                                return all_repos
                             log_wait(
                                 f"/search/code 触发 10次/分 限流，休眠 {wait_sec:.0f} 秒后重试 '{keyword}'..."
                             )
@@ -467,6 +622,7 @@ class GitHubScanner:
         skip_filter: Optional[Callable[[str], bool]] = None,
         discovery_mode: str = AUTO_DISCOVERY_MODE,
         recent_days: int = RECENT_PUSH_DAYS,
+        deadline_monotonic: Optional[float] = None,
     ) -> List[Dict]:
         """
         搜索 AI 相关的 GitHub 公开项目：
@@ -483,6 +639,7 @@ class GitHubScanner:
                 recent_days=recent_days,
                 skip_filter=skip_filter,
                 seen_repos=seen_repos,
+                deadline_monotonic=deadline_monotonic,
             )
 
         if mode == "code":
@@ -490,6 +647,7 @@ class GitHubScanner:
                 max_repos=max_repos,
                 skip_filter=skip_filter,
                 seen_repos=seen_repos,
+                deadline_monotonic=deadline_monotonic,
             )
 
         # hybrid 模式：优先最新活跃仓库（约 70%），剩余配额（含不足部分）由 Code Search 补齐
@@ -499,14 +657,18 @@ class GitHubScanner:
             recent_days=recent_days,
             skip_filter=skip_filter,
             seen_repos=seen_repos,
+            deadline_monotonic=deadline_monotonic,
         )
 
         remaining = max_repos - len(combined)
-        if remaining > 0:
+        if remaining > 0 and (
+            deadline_monotonic is None or time.monotonic() < deadline_monotonic
+        ):
             code_repos = self._search_ai_repos_by_code(
                 max_repos=remaining,
                 skip_filter=skip_filter,
                 seen_repos=seen_repos,
+                deadline_monotonic=deadline_monotonic,
             )
             combined.extend(code_repos)
 
@@ -517,12 +679,22 @@ class GitHubScanner:
         parts = [part for part in path.replace("\\", "/").split("/") if part]
         return any(part in self._excluded_dirs for part in parts[:-1])
 
-    def get_repo_files(self, repo_full_name: str, path: str = "") -> List[Dict]:
+    def get_repo_files(
+        self,
+        repo_full_name: str,
+        path: str = "",
+        deadline_monotonic: Optional[float] = None,
+        max_dir_calls: int = MAX_RECURSIVE_DIR_CALLS,
+    ) -> List[Dict]:
         """
         获取仓库中的文件列表：
         - 根路径优先使用 Git Trees API（1 次请求拿全量文件树，极大节省配额）；
-        - 树截断或指定子路径时降级递归 get_contents，并在进入子目录前先做 EXCLUDED_DIRS 剪枝。
+        - 树截断或指定子路径时降级递归 get_contents，受 max_dir_calls 与 deadline_monotonic 双重保护，
+          并在进入子目录前先做 EXCLUDED_DIRS 剪枝，防止超大仓库无限递归卡死。
         """
+        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+            return []
+
         try:
             repo = self._get_repo(repo_full_name)
         except GithubException as e:
@@ -556,6 +728,10 @@ class GitHubScanner:
                             }
                         )
                     return files
+                log_warn(
+                    f"  -> 仓库 {repo_full_name} 文件树过大已被 GitHub 截断，"
+                    f"降级为受限递归列目录（上限 {max_dir_calls} 个目录）"
+                )
             except GithubException as e:
                 if is_github_rate_limit_error(e):
                     raise CoreRateLimitExceededError(f"获取仓库文件树触发 Core 限流: {e}", remaining=0) from e
@@ -564,20 +740,42 @@ class GitHubScanner:
                     log_skip(f"  -> 跳过仓库文件树 ({e.status})")
                     return []
 
-        return self._get_repo_files_recursive(repo, path)
+        budget = {"remaining_dir_calls": max(1, int(max_dir_calls)), "truncated": False}
+        return self._get_repo_files_recursive(
+            repo,
+            path,
+            deadline_monotonic=deadline_monotonic,
+            budget=budget,
+        )
 
-    def _get_repo_files_recursive(self, repo, path: str = "") -> List[Dict]:
+    def _get_repo_files_recursive(
+        self,
+        repo,
+        path: str = "",
+        deadline_monotonic: Optional[float] = None,
+        budget: Optional[Dict] = None,
+    ) -> List[Dict]:
+        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+            return []
+        if budget is not None:
+            if budget["remaining_dir_calls"] <= 0:
+                budget["truncated"] = True
+                return []
+            budget["remaining_dir_calls"] -= 1
+
         try:
             contents = repo.get_contents(path)
             if not isinstance(contents, list):
                 contents = [contents]
 
             files: List[Dict] = []
+            subdirs = []
+            # 先收当前目录的文件，再按预算遍历子目录，确保根目录 .env / 配置文件最先进入列表
             for content in contents:
                 if content.type == "dir":
                     if content.name in self._excluded_dirs:
                         continue
-                    files.extend(self._get_repo_files_recursive(repo, content.path))
+                    subdirs.append(content)
                 else:
                     size = getattr(content, "size", 0) or 0
                     if size > MAX_FILE_SIZE_BYTES:
@@ -591,6 +789,21 @@ class GitHubScanner:
                             "sha": content.sha,
                         }
                     )
+
+            for subdir in subdirs:
+                if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                    break
+                if budget is not None and budget["remaining_dir_calls"] <= 0:
+                    budget["truncated"] = True
+                    break
+                files.extend(
+                    self._get_repo_files_recursive(
+                        repo,
+                        subdir.path,
+                        deadline_monotonic=deadline_monotonic,
+                        budget=budget,
+                    )
+                )
             return files
         except GithubException as e:
             if is_github_rate_limit_error(e):

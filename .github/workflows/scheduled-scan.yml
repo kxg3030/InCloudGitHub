@@ -53,10 +53,10 @@ jobs:
           echo "Beijing: $(TZ='Asia/Shanghai' date)"
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.10'
 
@@ -85,8 +85,8 @@ jobs:
           if [ "$MASK_SECRETS_FLAG" = "true" ]; then
             EXTRA_ARGS="--mask-secrets"
           fi
-          echo "开始执行自动全仓扫描任务（最多 $MAX_REPOS 个仓库, discovery=$DISCOVERY_MODE, recent_days=$RECENT_DAYS）..."
-          if python -u scan_github.py --auto --max-repos "$MAX_REPOS" --discovery-mode "$DISCOVERY_MODE" --recent-days "$RECENT_DAYS" --output-dir "$OUTPUT_DIR" --summary-json .run_summary.json $EXTRA_ARGS 2>&1 | tee scan.log; then
+          echo "开始执行自动全仓扫描任务（最多 $MAX_REPOS 个仓库, discovery=$DISCOVERY_MODE, recent_days=$RECENT_DAYS, timeout=45m）..."
+          if python -u scan_github.py --auto --max-repos "$MAX_REPOS" --discovery-mode "$DISCOVERY_MODE" --recent-days "$RECENT_DAYS" --timeout-minutes 45 --output-dir "$OUTPUT_DIR" --summary-json .run_summary.json $EXTRA_ARGS 2>&1 | tee scan.log; then
             echo "scan_status=success" >> "$GITHUB_OUTPUT"
           else
             echo "scan_status=failed" >> "$GITHUB_OUTPUT"
@@ -107,6 +107,7 @@ jobs:
 
           data = {
               'report_path': '',
+              'stop_reason': 'interrupted',
               'total_findings': 0,
               'high_count': 0,
               'medium_count': 0,
@@ -119,13 +120,14 @@ jobs:
 
           with out_path.open('a', encoding='utf-8') as f:
               f.write(f"report_path={data['report_path']}\n")
+              f.write(f"stop_reason={data.get('stop_reason', 'unknown')}\n")
               f.write(f"total_findings={int(data['total_findings'])}\n")
               f.write(f"high_confidence={int(data['high_count'])}\n")
               f.write(f"medium_confidence={int(data['medium_count'])}\n")
               f.write(f"repos_count={int(data['repos_count'])}\n")
               f.write(f"has_findings={'true' if data['has_findings'] else 'false'}\n")
 
-          print(f"统计: 总计={data['total_findings']}, 高危={data['high_count']}, 中危={data['medium_count']}, 报告={data['report_path']}")
+          print(f"统计: 状态={data.get('stop_reason', 'unknown')}, 总计={data['total_findings']}, 高危={data['high_count']}, 中危={data['medium_count']}, 报告={data['report_path']}")
           PY
 
       - name: Write workflow summary
@@ -133,6 +135,7 @@ jobs:
         env:
           REPORT_PATH: ${{ steps.analyze.outputs.report_path }}
           SCAN_STATUS: ${{ steps.scan.outputs.scan_status }}
+          STOP_REASON: ${{ steps.analyze.outputs.stop_reason }}
           TOTAL_COUNT: ${{ steps.analyze.outputs.total_findings }}
         run: |
           {
@@ -140,8 +143,9 @@ jobs:
             echo ""
             echo "- 执行时间 (UTC): $(date -u '+%Y-%m-%d %H:%M:%S')"
             echo "- 扫描模式: 自动搜索 AI 相关项目"
-            echo "- 扫描状态: ${SCAN_STATUS}"
-            echo "- 命中数: ${TOTAL_COUNT}"
+            echo "- 扫描状态: ${SCAN_STATUS:-interrupted}"
+            echo "- 结束原因: \`${STOP_REASON:-unknown}\`"
+            echo "- 命中数: ${TOTAL_COUNT:-0}"
             echo "- 本次报告: \`${REPORT_PATH}\`"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
@@ -155,7 +159,7 @@ jobs:
 
       - name: Upload report and log artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: scheduled-scan-${{ github.run_number }}
           path: |

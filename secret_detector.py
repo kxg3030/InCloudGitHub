@@ -1,12 +1,26 @@
 """
-敏感信息检测模块
+敏感信息检测模块（双引擎：正则模式匹配 + 香农熵 / 可选 BPE Token Efficiency 随机性过滤）
 """
+import math
 import re
+from collections import Counter
 from typing import Dict, Iterable, List, Optional, Tuple
-from config import EXCLUDED_DIRS, EXCLUDED_EXTENSIONS, SENSITIVE_PATTERNS
+from config import (
+    ENABLE_BPE_TOKEN_EFFICIENCY,
+    EXCLUDED_DIRS,
+    EXCLUDED_EXTENSIONS,
+    MAX_BPE_TOKEN_EFFICIENCY,
+    MIN_SHANNON_ENTROPY_GENERIC,
+    MIN_SHANNON_ENTROPY_HEX,
+    MIN_SHANNON_ENTROPY_STRONG_PREFIX,
+    SENSITIVE_PATTERNS,
+)
 
 
 _CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
+_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
+_BPE_ENCODER_UNSET = object()
+_CACHED_BPE_ENCODER: object = _BPE_ENCODER_UNSET
 
 # 词边界示例关键词：避免误杀 latest / contest / attest 等包含 test 子串的正常词
 _EXAMPLE_LINE_PATTERN = re.compile(
@@ -27,8 +41,10 @@ _SECRET_PLACEHOLDER_PATTERNS = [
     re.compile(r"-{4,}"),
     re.compile(r"\*{3,}"),
     re.compile(
-        r"(?:placeholder|your[_-]?api[_-]?key|changeme|change[_-]?me|replace[_-]?me|"
-        r"insert[_-]?here|example[_-]?key|sample[_-]?key|demo[_-]?key)",
+        r"(?:placeholder|your[_-]?api[_-]?key|your[_-]?key|my[_-]?api[_-]?key|"
+        r"changeme|change[_-]?me|replace[_-]?me|insert[_-]?here|"
+        r"example[_-]?key|sample[_-]?key|demo[_-]?key|dummy[_-]?key|fake[_-]?key|"
+        r"mock[_-]?key|test[_-]?key|not[_-]?a[_-]?key|redacted)",
         re.IGNORECASE,
     ),
 ]
@@ -103,17 +119,35 @@ _VENDOR_PATTERN_MARKERS = (
 class SecretDetector:
     """敏感信息检测器"""
 
-    def __init__(self, patterns: Optional[List[str]] = None):
+    def __init__(
+        self,
+        patterns: Optional[List[str]] = None,
+        enable_bpe_filter: Optional[bool] = None,
+        bpe_encoder: Optional[object] = None,
+        max_bpe_token_efficiency: Optional[float] = None,
+    ):
         """
         初始化检测器
 
         Args:
             patterns: 正则表达式模式列表，默认使用 config.SENSITIVE_PATTERNS
+            enable_bpe_filter: 是否在环境具备 tiktoken 时启用 BPE Token Efficiency 过滤
+            bpe_encoder: 可选注入的 BPE 分词器对象（需实现 encode(text) -> Sequence，便于离线单测）
+            max_bpe_token_efficiency: BPE 压缩比上限（字符数/token 数 >= 该值判为可读文本而非随机密钥）
         """
         pattern_list = SENSITIVE_PATTERNS if patterns is None else patterns
         self.patterns = [re.compile(pattern) for pattern in pattern_list]
         self.excluded_extensions = tuple(ext.lower() for ext in EXCLUDED_EXTENSIONS)
         self.excluded_dirs = set(EXCLUDED_DIRS)
+        self.enable_bpe_filter = (
+            ENABLE_BPE_TOKEN_EFFICIENCY if enable_bpe_filter is None else bool(enable_bpe_filter)
+        )
+        self._bpe_encoder = bpe_encoder
+        self.max_bpe_token_efficiency = (
+            MAX_BPE_TOKEN_EFFICIENCY
+            if max_bpe_token_efficiency is None
+            else float(max_bpe_token_efficiency)
+        )
 
     def should_scan_file(self, file_path: str) -> bool:
         """
@@ -231,6 +265,115 @@ class SecretDetector:
         return False
 
     @staticmethod
+    def calculate_shannon_entropy(text: str) -> float:
+        """计算字符串的香农信息熵（bits/char）。"""
+        if not text:
+            return 0.0
+        length = len(text)
+        counts = Counter(text)
+        return -sum((count / length) * math.log2(count / length) for count in counts.values())
+
+    def _get_bpe_encoder(self) -> Optional[object]:
+        """懒加载可选 tiktoken cl100k_base 分词器；未安装或离线加载失败时静默降级为 None。"""
+        if self._bpe_encoder is not None:
+            return self._bpe_encoder
+        if not self.enable_bpe_filter:
+            return None
+
+        global _CACHED_BPE_ENCODER
+        if _CACHED_BPE_ENCODER is _BPE_ENCODER_UNSET:
+            try:
+                import tiktoken  # type: ignore
+
+                _CACHED_BPE_ENCODER = tiktoken.get_encoding("cl100k_base")
+            except Exception:
+                _CACHED_BPE_ENCODER = None
+        return _CACHED_BPE_ENCODER
+
+    def calculate_bpe_token_efficiency(self, text: str) -> Optional[float]:
+        """
+        Betterleaks 同款 BPE Token Efficiency（字符数 / BPE token 数）。
+        人类可读英文词组会被压缩为少量 token（比值偏高，通常 >= 3.2）；
+        真正随机生成的密钥难以压缩（比值偏低，通常 1.3~2.3）。
+        未启用或无分词器时返回 None。
+        """
+        if not text:
+            return None
+        encoder = self._get_bpe_encoder()
+        if encoder is None:
+            return None
+        try:
+            tokens = encoder.encode(text)
+        except Exception:
+            return None
+        if not tokens:
+            return None
+        return len(text) / len(tokens)
+
+    @staticmethod
+    def _is_human_readable_phrase(body: str) -> bool:
+        """
+        零依赖识别人工书写的自然语言词组型假密钥（如 my_super_secret_openai_token / local-dev-anthropic-key）：
+        不含数字、全小写或全大写、且被下划线/连字符拆分为 >=3 个纯字母词段。
+        """
+        if not body or any(ch.isdigit() for ch in body):
+            return False
+        if not (body.islower() or body.isupper()):
+            return False
+        segments = [seg for seg in re.split(r"[_-]+", body) if seg]
+        if len(segments) < 3:
+            return False
+        if not all(seg.isascii() and seg.isalpha() for seg in segments):
+            return False
+        avg_len = sum(len(seg) for seg in segments) / len(segments)
+        return avg_len >= 2.0
+
+    def _is_low_randomness_secret(
+        self,
+        body: str,
+        strong_prefix: bool,
+        is_pem_private_key: bool,
+    ) -> bool:
+        """
+        随机性双引擎评估（香农熵 + 自然语言词组识别 + 可选 BPE Token Efficiency）。
+        针对不同密钥形态使用独立安全阈值，避免误杀 32/64 位十六进制密钥（最大理论熵仅 4.0）。
+        """
+        if not body:
+            return True
+
+        entropy = self.calculate_shannon_entropy(body)
+        is_hex = all(ch in _HEX_CHARS for ch in body)
+
+        if strong_prefix or is_pem_private_key:
+            min_entropy = MIN_SHANNON_ENTROPY_STRONG_PREFIX
+        elif is_hex:
+            min_entropy = MIN_SHANNON_ENTROPY_HEX
+        else:
+            min_entropy = MIN_SHANNON_ENTROPY_GENERIC
+
+        if entropy < min_entropy:
+            return True
+
+        if is_pem_private_key:
+            return False
+
+        if self._is_human_readable_phrase(body):
+            return True
+
+        efficiency = self.calculate_bpe_token_efficiency(body)
+        if efficiency is not None:
+            # 强前缀密钥使用更严格阈值，防止误杀偶发可压缩子串；非强前缀环境变量使用标准阈值
+            bpe_threshold = (
+                max(self.max_bpe_token_efficiency + 0.6, 3.8)
+                if strong_prefix
+                else self.max_bpe_token_efficiency
+            )
+            if efficiency >= bpe_threshold:
+                return True
+
+        return False
+
+    @staticmethod
     def _has_sequential_fake_pattern(body: str) -> bool:
         """
         检测明显由连续字母/数字顺序拼凑的假密钥：
@@ -295,6 +438,15 @@ class SecretDetector:
 
         # 检查连续字母/数字顺序拼凑的假密钥（如 abcdef + 123456）
         if self._has_sequential_fake_pattern(body):
+            return True
+
+        # 双引擎随机性评估：香农熵 + 自然语言词组拦截 + 可选 BPE Token Efficiency
+        strong_prefix = self._has_strong_prefix(secret)
+        if self._is_low_randomness_secret(
+            body=body,
+            strong_prefix=strong_prefix,
+            is_pem_private_key=is_pem_private_key,
+        ):
             return True
 
         # 检查代码行中的词边界示例词

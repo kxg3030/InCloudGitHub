@@ -42,7 +42,11 @@ class TestWorkflowsAndCLI(unittest.TestCase):
         sched_raw = (WORKFLOWS_DIR / "scheduled-scan.yml").read_text(encoding="utf-8")
         self.assertIn("--discovery-mode \"$DISCOVERY_MODE\"", sched_raw)
         self.assertIn("--recent-days \"$RECENT_DAYS\"", sched_raw)
+        self.assertIn("--timeout-minutes 45", sched_raw)
         self.assertNotIn("--shallow-clone", sched_raw)
+
+        manual_raw = (WORKFLOWS_DIR / "manual-scan.yml").read_text(encoding="utf-8")
+        self.assertIn("--timeout-minutes 45", manual_raw)
 
         for wf_path in sorted(WORKFLOWS_DIR.glob("*.yml")):
             raw = wf_path.read_text(encoding="utf-8")
@@ -60,6 +64,13 @@ class TestWorkflowsAndCLI(unittest.TestCase):
             self.assertIn("PYTHONUNBUFFERED: '1'", raw, f"{wf_path.name} 应开启无缓冲实时日志输出")
             self.assertIn("python -u scan_github.py", raw, f"{wf_path.name} 应以 -u 无缓冲模式运行")
             self.assertIn("--summary-json .run_summary.json", raw)
+            # 全部工作流统一升级至原生 Node 24 Action 版本，消除 Node 20 弃用告警
+            self.assertIn("actions/checkout@v6", raw, f"{wf_path.name} 应使用 actions/checkout@v6")
+            self.assertIn("actions/setup-python@v6", raw, f"{wf_path.name} 应使用 actions/setup-python@v6")
+            self.assertIn("actions/upload-artifact@v6", raw, f"{wf_path.name} 应使用 actions/upload-artifact@v6")
+            self.assertNotIn("actions/checkout@v4", raw)
+            self.assertNotIn("actions/setup-python@v5", raw)
+            self.assertNotIn("actions/upload-artifact@v4", raw)
 
             # 确认已彻底禁用 Issue 创建权限与步骤（仅做扫描，不上报任何 Issue）
             permissions = parsed.get("permissions") or {}
@@ -120,6 +131,24 @@ class TestWorkflowsAndCLI(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             fake_monitor.run.assert_called_once()
+
+
+    def test_cli_parses_timeout_and_per_repo_guardrail_flags(self):
+        parser = scan_github.build_parser()
+        args = parser.parse_args(
+            [
+                "--auto",
+                "--timeout-minutes",
+                "40",
+                "--max-files-per-repo",
+                "150",
+                "--max-repo-seconds",
+                "90",
+            ]
+        )
+        self.assertEqual(args.timeout_minutes, 40)
+        self.assertEqual(args.max_files_per_repo, 150)
+        self.assertEqual(args.max_repo_seconds, 90)
 
 
 if __name__ == "__main__":

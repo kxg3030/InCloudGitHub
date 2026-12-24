@@ -37,21 +37,33 @@ class ReportGenerator:
         """确保输出目录存在"""
         os.makedirs(self.output_dir, exist_ok=True)
 
+    def build_report_path(self, scan_start_time: Optional[datetime] = None) -> str:
+        """为单次运行固定生成一个报告文件路径，供增量刷新与最终收尾复用同一文件。"""
+        ts = (scan_start_time or datetime.now()).strftime("%Y%m%d_%H%M%S")
+        return os.path.join(self.output_dir, f"scan_resp_report_{ts}.txt")
+
     def generate_report(
         self,
         scan_results: List[Dict],
         scan_start_time: datetime,
         scan_type: str = "auto",
+        output_path: Optional[str] = None,
     ) -> str:
         """
-        生成简洁直观的纯文本扫描报告：
+        生成简洁直观的纯文本扫描报告（原子写入，防止中途强杀导致半截报告）：
         仅保留时间、仓库地址、文件路径、匹配规则与关键代码片段，不包含多余图标或框线。
         """
         self._ensure_output_dir()
         report_time = datetime.now()
-        timestamp = report_time.strftime("%Y%m%d_%H%M%S")
-        filename = f"scan_resp_report_{timestamp}.txt"
-        filepath = os.path.join(self.output_dir, filename)
+        if output_path:
+            filepath = str(output_path)
+            parent = os.path.dirname(filepath)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+        else:
+            timestamp = report_time.strftime("%Y%m%d_%H%M%S")
+            filename = f"scan_resp_report_{timestamp}.txt"
+            filepath = os.path.join(self.output_dir, filename)
 
         duration = max(0.0, (report_time - scan_start_time).total_seconds())
         duration_str = (
@@ -95,8 +107,13 @@ class ReportGenerator:
                     )
                 )
 
-        with open(filepath, "w", encoding="utf-8") as f:
+        target = Path(filepath)
+        tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+        with open(tmp, "w", encoding="utf-8") as f:
             f.write("\n".join(lines).rstrip() + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, target)
 
         return filepath
 
@@ -133,6 +150,7 @@ class ReportGenerator:
         report_path: str,
         scan_results: List[Dict],
         scan_type: str,
+        stop_reason: str = "completed",
     ) -> Dict:
         """构建稳定的机器可读运行摘要（供 GitHub Actions / CLI 集成使用）。"""
         high_count = sum(1 for r in scan_results if r.get("confidence") == "high")
@@ -142,6 +160,7 @@ class ReportGenerator:
         return {
             "mode": "repo_scan",
             "scan_type": scan_type,
+            "stop_reason": stop_reason,
             "report_path": report_path,
             "total_findings": len(scan_results),
             "high_count": high_count,

@@ -191,6 +191,69 @@ class TestSecretDetector(unittest.TestCase):
         for item in findings:
             self.assertEqual(item["confidence"], "high")
 
+    def test_shannon_entropy_filters_low_entropy_repeats_while_preserving_hex_and_random_keys(self):
+        """香农熵引擎拦截低熵循环伪密钥，同时保留真实 32/64 位十六进制密钥与高熵随机密钥。"""
+        low_entropy_text = "\n".join([
+            'k1 = "sk-proj-ab12ab12ab12ab12ab12ab12ab12ab12ab12"',
+            'k2 = "sk-or-v1-' + "deadbeef" * 8 + '"',
+            'OPENAI_API_KEY = "secretsecretsecretsecret"',
+            'AZURE_OPENAI_API_KEY = "deadbeefdeadbeefdeadbeefdeadbeef"',
+        ])
+        self.assertEqual(self.detector.detect_secrets_in_text(low_entropy_text, "fake.py"), [])
+
+        # 真实 32 位十六进制 Azure OpenAI 密钥（最大理论熵 4.0）与 64 位 OpenRouter 密钥必须保留
+        azure_hex_32 = "4a8f1c9b2e7d0365f1a8c4e2b9d70361"
+        valid_text = "\n".join([
+            f'AZURE_OPENAI_API_KEY = "{azure_hex_32}"',
+            f'OPENROUTER_API_KEY = "{SYNTHETIC_OPENROUTER}"',
+        ])
+        findings = self.detector.deduplicate_findings(
+            self.detector.detect_secrets_in_text(valid_text, "prod.env")
+        )
+        by_secret = {item["secret"]: item for item in findings}
+        self.assertIn(azure_hex_32, by_secret)
+        self.assertEqual(by_secret[azure_hex_32]["confidence"], "medium")
+        self.assertIn(SYNTHETIC_OPENROUTER, by_secret)
+        self.assertEqual(by_secret[SYNTHETIC_OPENROUTER]["confidence"], "high")
+
+    def test_human_readable_phrase_filter_blocks_english_fake_keys(self):
+        """零依赖自然语言词组过滤：拦截人工英文拼接假密钥，减少环境变量规则误报。"""
+        human_fakes = "\n".join([
+            'OPENAI_API_KEY = "my_super_secret_openai_token"',
+            'ANTHROPIC_API_KEY = "local-dev-anthropic-api-key"',
+            'AZURE_OPENAI_API_KEY = "DEVELOPMENT_OPENAI_KEY_VALUE"',
+            'k = "sk-proj-my-local-dev-openai-key-for-testing"',
+            'OPENAI_API_KEY = "dummy_key_9x8y7z6w5v4u3t2s"',
+        ])
+        self.assertEqual(self.detector.detect_secrets_in_text(human_fakes, "config.py"), [])
+
+    def test_optional_bpe_token_efficiency_filters_compressible_phrases_and_keeps_random_keys(self):
+        """Betterleaks 同款 BPE Token Efficiency：可高度压缩的人类可读驼峰词组被拦截，随机高熵密钥保留。"""
+        class _FakeBPEEncoder:
+            def encode(self, text: str):
+                # 模拟 cl100k_base：英文驼峰单词压成少量 token，随机混排拆成大量短 token
+                if "SuperSecret" in text:
+                    return [101, 102, 103, 104, 105, 106]  # 29 chars / 6 = 4.83 >= 3.2
+                return list(range(max(1, len(text) // 2)))  # ~2.0 < 3.2
+
+        detector = SecretDetector(
+            enable_bpe_filter=True,
+            bpe_encoder=_FakeBPEEncoder(),
+            max_bpe_token_efficiency=3.2,
+        )
+        camel_fake = "MySuperSecretOpenaiTokenValue"
+        random_val = "Q7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0e"
+        text = (
+            f'OPENAI_API_KEY = "{camel_fake}"\n'
+            f'OPENAI_API_KEY = "{random_val}"\n'
+        )
+        findings = detector.detect_secrets_in_text(text, "app.py")
+        found_secrets = {item["secret"] for item in findings}
+        self.assertNotIn(camel_fake, found_secrets)
+        self.assertIn(random_val, found_secrets)
+        self.assertGreater(detector.calculate_bpe_token_efficiency(camel_fake), 3.2)
+        self.assertLess(detector.calculate_bpe_token_efficiency(random_val), 3.2)
+
     def test_comment_line_downgrades_strong_prefix_to_medium(self):
         text = f'# backup: "{SYNTHETIC_OPENAI_LEGACY}"\n'
         findings = self.detector.detect_secrets_in_text(text, "app/main.py")

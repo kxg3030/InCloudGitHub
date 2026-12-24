@@ -5,16 +5,21 @@ InCloud GitHub 云上扫描器 - 主程序
 """
 import argparse
 import os
+import signal
 import sys
+import threading
 from typing import List, Optional
 
 from config import (
     ARCHIVE_DIR,
     AUTO_DISCOVERY_MODE,
+    DEFAULT_SCAN_TIMEOUT_MINUTES,
     EVENT_CURSOR_FILE,
     EVENT_POLL_INTERVAL_SECONDS,
     GITHUB_TOKEN,
     MASK_SECRETS,
+    MAX_FILES_PER_REPO,
+    MAX_REPO_SCAN_SECONDS,
     RECENT_PUSH_DAYS,
     SHALLOW_CLONE_TIMEOUT_SECONDS,
 )
@@ -94,6 +99,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-skip-scanned",
         action="store_true",
         help="不跳过已扫描的仓库，强制重新扫描",
+    )
+    repo_group.add_argument(
+        "--timeout-minutes",
+        type=int,
+        default=DEFAULT_SCAN_TIMEOUT_MINUTES,
+        help=f"全仓扫描总超时分钟数（0 表示不限，默认: {DEFAULT_SCAN_TIMEOUT_MINUTES}）",
+    )
+    repo_group.add_argument(
+        "--max-files-per-repo",
+        type=int,
+        default=MAX_FILES_PER_REPO,
+        help=f"API 模式下单仓最多扫描文件数（0 表示不限，默认: {MAX_FILES_PER_REPO}）",
+    )
+    repo_group.add_argument(
+        "--max-repo-seconds",
+        type=int,
+        default=MAX_REPO_SCAN_SECONDS,
+        help=f"API 模式下单仓最大耗时秒数（0 表示不限，默认: {MAX_REPO_SCAN_SECONDS}）",
     )
     repo_group.add_argument(
         "--shallow-clone",
@@ -305,28 +328,54 @@ def main(argv: Optional[List[str]] = None) -> int:
         scanner = CloudScanner(
             token if needs_token or (token and not args.no_api_fallback) else "",
             skip_scanned=skip_scanned,
+            timeout_minutes=args.timeout_minutes,
             output_dir=args.output_dir,
             mask_secrets=args.mask_secrets,
             summary_json_path=args.summary_json,
             use_shallow_clone=use_shallow,
             clone_timeout_seconds=args.clone_timeout,
             fallback_to_api=not args.no_api_fallback,
+            max_files_per_repo=args.max_files_per_repo,
+            max_repo_scan_seconds=args.max_repo_seconds,
         )
 
-        if clone_urls:
-            report_path = scanner.scan_clone_urls(clone_urls)
-        elif args.user:
-            report_path = scanner.scan_user(args.user)
-        elif args.org:
-            report_path = scanner.scan_organization(args.org)
-        elif args.repo:
-            report_path = scanner.scan_single_repo(args.repo)
-        else:
-            report_path = scanner.scan_ai_projects(
-                max_repos=args.max_repos,
-                discovery_mode=args.discovery_mode,
-                recent_days=args.recent_days,
-            )
+        # 监听 SIGINT/SIGTERM 触发优雅收尾，确保已扫出的报告与摘要安全落盘
+        previous_handlers = {}
+        if threading.current_thread() is threading.main_thread():
+            def _handle_stop_signal(signum, _frame):
+                log_warn(f"收到终止信号 ({signum})，正在安全保存当前扫描结果并退出...")
+                scanner.request_stop()
+
+            for sig_name in ("SIGINT", "SIGTERM"):
+                sig = getattr(signal, sig_name, None)
+                if sig is not None:
+                    try:
+                        previous_handlers[sig] = signal.getsignal(sig)
+                        signal.signal(sig, _handle_stop_signal)
+                    except (ValueError, OSError):
+                        pass
+
+        try:
+            if clone_urls:
+                report_path = scanner.scan_clone_urls(clone_urls)
+            elif args.user:
+                report_path = scanner.scan_user(args.user)
+            elif args.org:
+                report_path = scanner.scan_organization(args.org)
+            elif args.repo:
+                report_path = scanner.scan_single_repo(args.repo)
+            else:
+                report_path = scanner.scan_ai_projects(
+                    max_repos=args.max_repos,
+                    discovery_mode=args.discovery_mode,
+                    recent_days=args.recent_days,
+                )
+        finally:
+            for sig, handler in previous_handlers.items():
+                try:
+                    signal.signal(sig, handler)
+                except (ValueError, OSError):
+                    pass
 
         log_info(f"报告已保存至: {report_path}")
         return 0
