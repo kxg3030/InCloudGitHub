@@ -13,6 +13,8 @@ from typing import List, Optional
 from config import (
     ARCHIVE_DIR,
     AUTO_DISCOVERY_MODE,
+    DASHBOARD_HOST,
+    DASHBOARD_PORT,
     DEFAULT_SCAN_TIMEOUT_MINUTES,
     EVENT_CURSOR_FILE,
     EVENT_POLL_INTERVAL_SECONDS,
@@ -22,12 +24,18 @@ from config import (
     MAX_REPO_SCAN_SECONDS,
     RECENT_PUSH_DAYS,
     SHALLOW_CLONE_TIMEOUT_SECONDS,
+    parse_github_tokens,
 )
 from console_logger import log_err, log_info, log_warn
 from event_archiver import EventArchiver
 from event_monitor import GitHubEventMonitor
 from github_events import GitHubAuthError, GitHubEventsClient
 from scanner import CloudScanner
+from web_dashboard import (
+    create_dashboard_server,
+    start_dashboard_in_background,
+    stop_dashboard_server,
+)
 
 
 def print_banner():
@@ -68,6 +76,10 @@ def build_parser() -> argparse.ArgumentParser:
   python scan_github.py --events --continuous
   python scan_github.py --events --duration-minutes 8 --max-events 120
   python scan_github.py --events --event-scope org --event-target openai --continuous
+  # 本地实时 Web 看板（可单独启动，也可与任意扫描模式叠加实时查看进度和结果）
+  python scan_github.py --dashboard
+  python scan_github.py --auto --max-repos 50 --dashboard
+  python scan_github.py --events --continuous --dashboard
         """,
     )
 
@@ -238,6 +250,23 @@ def build_parser() -> argparse.ArgumentParser:
         default=MASK_SECRETS,
         help="启用密钥掩码脱敏（默认不脱敏，完整输出原始匹配内容）",
     )
+    common_group.add_argument(
+        "--dashboard",
+        action="store_true",
+        help="启动本地实时 HTML Web 看板（默认 http://127.0.0.1:8765，可单独运行或与扫描模式组合）",
+    )
+    common_group.add_argument(
+        "--dashboard-host",
+        type=str,
+        default=DASHBOARD_HOST,
+        help=f"本地看板绑定地址（默认: {DASHBOARD_HOST}）",
+    )
+    common_group.add_argument(
+        "--dashboard-port",
+        type=int,
+        default=DASHBOARD_PORT,
+        help=f"本地看板监听端口（默认: {DASHBOARD_PORT}）",
+    )
 
     return parser
 
@@ -249,23 +278,59 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     has_clone_urls = bool(args.clone_url or args.clone_urls_file)
-    if not any([args.user, args.org, args.repo, args.auto, args.events, has_clone_urls]):
+    has_scan_mode = any([args.user, args.org, args.repo, args.auto, args.events, has_clone_urls])
+    if not has_scan_mode and not args.dashboard:
         parser.print_help()
-        log_err("请至少指定一个模式 (--user, --org, --repo, --auto, --clone-url 或 --events)")
+        log_err("请至少指定一个模式 (--user, --org, --repo, --auto, --clone-url, --events 或 --dashboard)")
         return 1
 
-    token = args.token or os.getenv("GITHUB_TOKEN") or GITHUB_TOKEN
+    # 独立看板模式：仅启动本地实时 HTML 页面查看已有报告与跨进程扫描进度（无需 Token）
+    if args.dashboard and not has_scan_mode:
+        srv = create_dashboard_server(
+            host=args.dashboard_host,
+            port=args.dashboard_port,
+            reports_dir=args.output_dir or args.archive_dir,
+        )
+        host_addr, port_num = srv.server_address
+        log_info(f"本地实时看板已启动: http://{host_addr}:{port_num} (按 Ctrl+C 退出)")
+        try:
+            srv.serve_forever(poll_interval=0.5)
+        except KeyboardInterrupt:
+            log_warn("用户停止本地实时看板")
+        finally:
+            stop_dashboard_server(srv)
+        return 0
+
+    tokens = parse_github_tokens(
+        os.getenv("GITHUB_TOKENS", ""),
+        args.token or os.getenv("GITHUB_TOKEN") or GITHUB_TOKEN,
+    )
+    token = ",".join(tokens) if len(tokens) > 1 else (tokens[0] if tokens else "")
     # 纯本地浅克隆指定 URL 或 --repo --shallow-clone 无需 GitHub Token
     needs_token = not (has_clone_urls or (args.repo and args.shallow_clone))
     if needs_token and not validate_github_token(token):
         return 1
 
+    dashboard_server = None
+    if args.dashboard:
+        try:
+            dashboard_server, _thread, url = start_dashboard_in_background(
+                host=args.dashboard_host,
+                port=args.dashboard_port,
+                reports_dir=args.output_dir or args.archive_dir,
+            )
+            log_info(f"本地实时看板已随扫描启动: {url}")
+        except OSError as exc:
+            log_warn(f"本地看板启动失败（不影响主扫描任务）: {exc}")
+
     if args.events:
         if args.event_scope != "public" and not args.event_target:
             log_err(f"--event-scope {args.event_scope} 必须配合 --event-target 使用")
+            stop_dashboard_server(dashboard_server)
             return 1
         if args.event_scope == "repo" and "/" not in (args.event_target or ""):
             log_err("--event-scope repo 的 --event-target 必须为 owner/repo 格式")
+            stop_dashboard_server(dashboard_server)
             return 1
 
         try:
@@ -274,7 +339,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 output_dir=resolved_out_dir,
                 cursor_file=args.cursor_file,
             )
-            with GitHubEventsClient(token=token) as client:
+            with GitHubEventsClient(token=tokens[0] if tokens else "") as client:
                 monitor = GitHubEventMonitor(
                     client=client,
                     archiver=archiver,
@@ -303,6 +368,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             import traceback
             traceback.print_exc()
             return 1
+        finally:
+            stop_dashboard_server(dashboard_server)
 
     # 全仓扫描 / 本地浅克隆模式
     if args.output_dir:
@@ -387,6 +454,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         import traceback
         traceback.print_exc()
         return 1
+    finally:
+        stop_dashboard_server(dashboard_server)
 
 
 if __name__ == "__main__":

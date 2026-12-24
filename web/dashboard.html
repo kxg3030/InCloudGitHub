@@ -1,0 +1,1023 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4ed8'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23ffffff' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%2334d399'/%3E%3C/svg%3E" />
+  <title>InCloudGitHub 实时扫描看板</title>
+  <style>
+    :root {
+      --bg: #f3f6fa;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --ink: #0f172a;
+      --muted: #5b6878;
+      --line: #e2e8f0;
+      --primary: #1d4ed8;
+      --primary-soft: #dbeafe;
+      --green: #059669;
+      --green-soft: #d1fae5;
+      --amber: #d97706;
+      --amber-soft: #fef3c7;
+      --red: #dc2626;
+      --red-soft: #fee2e2;
+      --term-bg: #0f172a;
+      --term-ink: #e2e8f0;
+      --term-muted: #94a3b8;
+      --term-hit: #34d399;
+      --term-warn: #fbbf24;
+      --term-err: #f87171;
+      --radius: 14px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 22px 20px 40px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    /* 顶部栏 */
+    .topbar {
+      padding: 18px 22px;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    .brand-eyebrow {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--primary);
+    }
+
+    .brand h1 {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-top: 2px;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      background: var(--surface-alt);
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #94a3b8;
+    }
+
+    .pill.state-running { background: var(--green-soft); border-color: #a7f3d0; color: #065f46; }
+    .pill.state-running .dot { background: var(--green); animation: pulse 1.4s infinite; }
+    .pill.state-completed { background: var(--primary-soft); border-color: #bfdbfe; color: #1e40af; }
+    .pill.state-completed .dot { background: var(--primary); }
+    .pill.state-timeout, .pill.state-rate_limit, .pill.state-interrupted {
+      background: var(--amber-soft); border-color: #fde68a; color: #92400e;
+    }
+    .pill.state-timeout .dot, .pill.state-rate_limit .dot, .pill.state-interrupted .dot { background: var(--amber); }
+    .pill.state-error { background: var(--red-soft); border-color: #fecaca; color: #991b1b; }
+    .pill.state-error .dot { background: var(--red); }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.25); }
+    }
+
+    .btn {
+      padding: 7px 13px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .btn:hover:not(:disabled) { border-color: #93c5fd; background: var(--surface-alt); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* 实时进度条面板 */
+    .progress-panel {
+      padding: 16px 20px;
+      margin-bottom: 14px;
+    }
+
+    .progress-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .progress-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+
+    .stage-tag {
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .target-code {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12.5px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface-alt);
+      border: 1px solid var(--line);
+      color: #334155;
+    }
+
+    .progress-numbers {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2563eb, #10b981);
+      transition: width 0.35s ease;
+    }
+
+    .progress-sub {
+      margin-top: 8px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* KPI 卡片 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .kpi-card {
+      padding: 16px 18px;
+      border-top: 3px solid var(--primary);
+    }
+    .kpi-card.hits { border-top-color: var(--green); }
+    .kpi-card.repos { border-top-color: var(--amber); }
+    .kpi-card.reports { border-top-color: #6366f1; }
+
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      letter-spacing: 0.02em;
+    }
+
+    .kpi-value {
+      margin-top: 6px;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* 中部图表 + 实时日志 */
+    .middle-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.75fr 1.2fr;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .panel {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      min-height: 248px;
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      gap: 8px;
+    }
+
+    .panel-title {
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .bar-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+      justify-content: center;
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 112px 1fr 42px;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .bar-name {
+      color: #334155;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .bar-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #edf2f7;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--primary);
+    }
+
+    .bar-count {
+      text-align: right;
+      font-weight: 700;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .donut-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      flex: 1;
+    }
+
+    .legend {
+      display: flex;
+      gap: 16px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .legend-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+    }
+
+    /* 实时日志终端 */
+    .log-box {
+      flex: 1;
+      max-height: 205px;
+      overflow-y: auto;
+      background: var(--term-bg);
+      color: var(--term-ink);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    .log-line { white-space: pre-wrap; word-break: break-all; }
+    .log-time { color: var(--term-muted); margin-right: 6px; }
+    .log-tag { font-weight: 700; margin-right: 6px; }
+    .log-line.lvl-HIT { color: var(--term-hit); }
+    .log-line.lvl-WARN, .log-line.lvl-WAIT { color: var(--term-warn); }
+    .log-line.lvl-ERR { color: var(--term-err); }
+    .log-line.lvl-DONE { color: #60a5fa; }
+
+    /* 筛选栏与明细表 */
+    .controls {
+      padding: 12px 16px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .field {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .field.grow { flex: 1; min-width: 220px; }
+
+    .field label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .field select, .field input {
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font: inherit;
+      font-size: 13px;
+      color: var(--ink);
+      background: var(--surface);
+      outline: none;
+    }
+    .field.grow input { width: 100%; }
+    .field select:focus, .field input:focus {
+      border-color: #93c5fd;
+      box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.12);
+    }
+
+    .table-wrap { overflow-x: auto; }
+
+    table { width: 100%; border-collapse: collapse; }
+
+    thead th {
+      padding: 11px 14px;
+      text-align: left;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--muted);
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 11px 14px;
+      font-size: 12.5px;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: top;
+    }
+
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover { background: #f8fafc; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge-resp { background: var(--primary-soft); color: #1e40af; }
+    .badge-event { background: var(--green-soft); color: #065f46; }
+    .badge-vendor { background: #f1f5f9; color: #1e293b; border: 1px solid var(--line); }
+
+    .repo-link {
+      color: var(--primary);
+      text-decoration: none;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .repo-link:hover { text-decoration: underline; }
+
+    .file-loc {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+      word-break: break-all;
+    }
+
+    .base-url-tag {
+      display: inline-block;
+      margin-top: 4px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: #fef3c7;
+      color: #92400e;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      word-break: break-all;
+    }
+
+    .snippet-code {
+      display: block;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      color: #1e293b;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 7px;
+      padding: 6px 8px;
+      word-break: break-all;
+      max-width: 440px;
+    }
+
+    .empty-state {
+      text-align: center;
+      color: var(--muted);
+      padding: 28px 16px;
+      font-size: 13px;
+    }
+
+    .pagination {
+      margin-top: 12px;
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .pager-btns { display: flex; align-items: center; gap: 10px; }
+
+    .security-note {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    @media (max-width: 1024px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .middle-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="card topbar">
+      <div class="brand">
+        <div class="brand-eyebrow">InCloudGitHub · Local Live Console</div>
+        <h1>实时扫描进度与结果看板</h1>
+      </div>
+      <div class="topbar-right">
+        <span class="pill" id="run-state-pill">
+          <span class="dot"></span>
+          <span id="run-state-text">空闲</span>
+        </span>
+        <span class="pill" id="sse-pill">
+          <span class="dot" id="sse-dot"></span>
+          <span id="sse-text">连接中...</span>
+        </span>
+        <span class="pill" id="quota-pill">API 剩余配额: <strong id="quota-val">--</strong></span>
+        <button type="button" class="btn" id="refresh-btn">立即刷新</button>
+      </div>
+    </header>
+
+    <section class="card progress-panel" aria-label="实时进度">
+      <div class="progress-head">
+        <div class="progress-meta">
+          <span class="stage-tag" id="stage-text">等待扫描任务启动</span>
+          <span class="target-code" id="target-text">当前目标: --</span>
+          <span class="badge badge-vendor" id="mode-badge">idle</span>
+        </div>
+        <div class="progress-numbers" id="progress-numbers">0 / 0 (0.0%)</div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <div class="progress-sub">
+        <span id="progress-time">最近更新: --</span>
+        <span id="progress-report">当前报告: --</span>
+      </div>
+    </section>
+
+    <section class="kpi-grid" aria-label="关键指标">
+      <article class="card kpi-card">
+        <div class="kpi-label">累计扫描仓库 / Push 事件</div>
+        <div class="kpi-value" id="kpi-scanned">0</div>
+        <div class="kpi-sub" id="kpi-scanned-sub">Events 累计扫描 Push: 0</div>
+      </article>
+      <article class="card kpi-card hits">
+        <div class="kpi-label">汇总命中记录（脱敏展示）</div>
+        <div class="kpi-value" id="kpi-hits">0</div>
+        <div class="kpi-sub" id="kpi-hits-sub">本次实时命中: 0 (高危 0 / 中危 0)</div>
+      </article>
+      <article class="card kpi-card repos">
+        <div class="kpi-label">涉及公开仓库数</div>
+        <div class="kpi-value" id="kpi-repos">0</div>
+        <div class="kpi-sub" id="kpi-repos-sub">历史有命中仓库: 0</div>
+      </article>
+      <article class="card kpi-card reports">
+        <div class="kpi-label">归档报告文件数</div>
+        <div class="kpi-value" id="kpi-reports">0</div>
+        <div class="kpi-sub" id="kpi-reports-sub">全仓报告 0 · Events 报告 0</div>
+      </article>
+    </section>
+
+    <section class="middle-grid">
+      <article class="card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">厂商 / 规则分布</h2>
+          <span style="font-size:12px;color:var(--muted)" id="vendor-total-hint">Top 厂商</span>
+        </div>
+        <div class="bar-list" id="vendor-bars">
+          <div class="empty-state">暂无命中统计</div>
+        </div>
+      </article>
+
+      <article class="card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">来源分布</h2>
+        </div>
+        <div class="donut-wrap" id="source-donut">
+          <svg viewBox="0 0 120 120" width="132" height="132" aria-label="来源环形图">
+            <circle cx="60" cy="60" r="44" fill="none" stroke="#e2e8f0" stroke-width="14"></circle>
+            <circle id="donut-resp" cx="60" cy="60" r="44" fill="none" stroke="#2563eb" stroke-width="14"
+                    stroke-dasharray="0 276.46" transform="rotate(-90 60 60)"></circle>
+            <circle id="donut-event" cx="60" cy="60" r="44" fill="none" stroke="#10b981" stroke-width="14"
+                    stroke-dasharray="0 276.46" transform="rotate(-90 60 60)"></circle>
+            <text x="60" y="57" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a" id="donut-total">0</text>
+            <text x="60" y="73" text-anchor="middle" font-size="10" fill="#64748b">总命中</text>
+          </svg>
+          <div class="legend">
+            <span class="legend-item"><span class="legend-dot" style="background:#2563eb"></span>全仓 <span id="legend-resp">0</span></span>
+            <span class="legend-item"><span class="legend-dot" style="background:#10b981"></span>Events <span id="legend-event">0</span></span>
+          </div>
+        </div>
+      </article>
+
+      <article class="card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">实时扫描日志流</h2>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn" id="autoscroll-btn">自动滚底: 开</button>
+          </div>
+        </div>
+        <div class="log-box" id="log-box">
+          <div class="log-line" style="color:var(--term-muted)">等待扫描器产生实时日志...（可直接运行 python scan_github.py --auto --dashboard 或独立终端运行扫描）</div>
+        </div>
+      </article>
+    </section>
+
+    <section class="card controls" aria-label="结果筛选">
+      <div class="field">
+        <label for="filter-report">报告</label>
+        <select id="filter-report">
+          <option value="">全部报告 + 实时</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filter-source">来源</label>
+        <select id="filter-source">
+          <option value="">全部来源</option>
+          <option value="resp">全仓扫描</option>
+          <option value="event">Events 推送</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filter-vendor">厂商</label>
+        <select id="filter-vendor">
+          <option value="">全部厂商</option>
+        </select>
+      </div>
+      <div class="field grow">
+        <label for="filter-query">搜索</label>
+        <input type="search" id="filter-query" placeholder="按仓库名、文件路径、规则或代码片段筛选..." />
+      </div>
+    </section>
+
+    <section class="card table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>来源</th>
+            <th>厂商 / 规则</th>
+            <th>仓库与文件位置</th>
+            <th>代码片段（默认脱敏）</th>
+          </tr>
+        </thead>
+        <tbody id="findings-tbody">
+          <tr><td colspan="5" class="empty-state">加载中...</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer class="card pagination">
+      <span class="security-note">安全提示：本看板仅监听本机回环地址，HTTP 响应默认强制掩码脱敏；完整原文请查阅本地 scan_reports/ 目录。</span>
+      <div class="pager-btns">
+        <button type="button" class="btn" id="prev-btn" disabled>上一页</button>
+        <span id="page-info" style="font-size:12.5px;color:var(--muted)">第 1 / 1 页（共 0 条）</span>
+        <button type="button" class="btn" id="next-btn" disabled>下一页</button>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const state = {
+        page: 0,
+        pageSize: 50,
+        total: 0,
+        autoScroll: true,
+        eventSource: null,
+        lastFindingsRefresh: 0,
+      };
+
+      const STATE_LABELS = {
+        idle: "空闲",
+        running: "扫描运行中",
+        completed: "已完成",
+        timeout: "已达时间上限收尾",
+        rate_limit: "触发限流收尾",
+        interrupted: "已中断保存",
+        error: "异常停止",
+      };
+
+      function escapeHtml(val) {
+        return String(val == null ? "" : val)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function safeHttpUrl(url) {
+        const raw = String(url || "").trim();
+        return /^https?:\/\//i.test(raw) ? raw : "";
+      }
+
+      function debounce(fn, delay) {
+        let timer = null;
+        return function () {
+          clearTimeout(timer);
+          timer = setTimeout(fn, delay);
+        };
+      }
+
+      function applyStatus(data) {
+        const live = data.live || {};
+        const hist = data.history || {};
+        const rpt = data.reports_summary || {};
+        const st = live.state || "idle";
+
+        const pill = document.getElementById("run-state-pill");
+        pill.className = "pill state-" + st;
+        document.getElementById("run-state-text").textContent = STATE_LABELS[st] || st;
+
+        const quota = live.rate_limit_remaining;
+        document.getElementById("quota-val").textContent = quota == null ? "--" : String(quota);
+
+        document.getElementById("stage-text").textContent = live.stage || "等待扫描任务启动";
+        document.getElementById("target-text").textContent =
+          "当前目标: " + (live.current_target || "--");
+        document.getElementById("mode-badge").textContent = live.mode || "idle";
+
+        const done = Number(live.completed_units || 0);
+        const total = Number(live.total_units || 0);
+        const pct = Number(live.progress_percent || 0);
+        document.getElementById("progress-numbers").textContent =
+          total > 0 ? `${done} / ${total} (${pct.toFixed(1)}%)` : `${done} 项已完成`;
+        document.getElementById("progress-fill").style.width =
+          Math.max(0, Math.min(100, pct)) + "%";
+
+        document.getElementById("progress-time").textContent =
+          "最近更新: " + (live.updated_at || data.server_time || "--");
+        document.getElementById("progress-report").textContent =
+          "当前报告: " + (live.report_path || "--");
+
+        document.getElementById("kpi-scanned").textContent = String(hist.total_scanned_repos || 0);
+        document.getElementById("kpi-scanned-sub").textContent =
+          `Events 累计扫描 Push: ${hist.events_total_push_scanned || 0}`;
+        document.getElementById("kpi-hits-sub").textContent =
+          `本次实时命中: ${live.hits_count || 0} (高危 ${live.high_count || 0} / 中危 ${live.medium_count || 0})`;
+        document.getElementById("kpi-repos-sub").textContent =
+          `历史有命中仓库: ${hist.repos_with_findings || 0}`;
+        document.getElementById("kpi-reports").textContent = String(rpt.total || 0);
+        document.getElementById("kpi-reports-sub").textContent =
+          `全仓报告 ${rpt.resp || 0} · Events 报告 ${rpt.event || 0}`;
+
+        renderLogs(live.recent_logs || []);
+      }
+
+      function renderLogs(logs) {
+        const box = document.getElementById("log-box");
+        if (!logs.length) {
+          return;
+        }
+        box.innerHTML = logs.map((entry) => {
+          const lvl = String(entry.level || "INFO").toUpperCase();
+          return (
+            `<div class="log-line lvl-${escapeHtml(lvl)}">` +
+            `<span class="log-time">[${escapeHtml(entry.time || "--:--:--")}]</span>` +
+            `<span class="log-tag">[${escapeHtml(lvl.padEnd(4, " "))}]</span>` +
+            `${escapeHtml(entry.message || "")}</div>`
+          );
+        }).join("");
+        if (state.autoScroll) {
+          box.scrollTop = box.scrollHeight;
+        }
+      }
+
+      function renderVendorBars(vendorCounts) {
+        const wrap = document.getElementById("vendor-bars");
+        const entries = Object.entries(vendorCounts || {});
+        if (!entries.length) {
+          wrap.innerHTML = '<div class="empty-state">暂无命中统计</div>';
+          return;
+        }
+        const maxVal = Math.max(...entries.map(([, c]) => c), 1);
+        wrap.innerHTML = entries.slice(0, 7).map(([name, count]) => {
+          const width = Math.max(6, Math.round((count / maxVal) * 100));
+          return (
+            `<div class="bar-row">` +
+            `<span class="bar-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>` +
+            `<div class="bar-track"><div class="bar-fill" style="width:${width}%"></div></div>` +
+            `<span class="bar-count">${count}</span></div>`
+          );
+        }).join("");
+      }
+
+      function renderSourceDonut(sourceCounts) {
+        const resp = Number((sourceCounts && sourceCounts.resp) || 0);
+        const evt = Number((sourceCounts && sourceCounts.event) || 0);
+        const total = resp + evt;
+        const circumference = 2 * Math.PI * 44;
+        const respArc = total > 0 ? (resp / total) * circumference : 0;
+        const evtArc = total > 0 ? (evt / total) * circumference : 0;
+
+        const respCircle = document.getElementById("donut-resp");
+        const evtCircle = document.getElementById("donut-event");
+        respCircle.setAttribute("stroke-dasharray", `${respArc.toFixed(2)} ${circumference.toFixed(2)}`);
+        evtCircle.setAttribute("stroke-dasharray", `${evtArc.toFixed(2)} ${circumference.toFixed(2)}`);
+        evtCircle.setAttribute("stroke-dashoffset", `${(-respArc).toFixed(2)}`);
+
+        document.getElementById("donut-total").textContent = String(total);
+        document.getElementById("legend-resp").textContent = String(resp);
+        document.getElementById("legend-event").textContent = String(evt);
+      }
+
+      function renderFindings(data) {
+        state.total = Number(data.total || 0);
+        document.getElementById("kpi-hits").textContent = String(data.all_total || 0);
+        document.getElementById("kpi-repos").textContent = String(data.distinct_repos || 0);
+
+        renderVendorBars(data.vendor_counts || {});
+        renderSourceDonut(data.source_counts || {});
+        updateVendorSelect(data.vendors || []);
+
+        const tbody = document.getElementById("findings-tbody");
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (!items.length) {
+          tbody.innerHTML = '<tr><td colspan="5" class="empty-state">当前筛选条件下暂无命中记录</td></tr>';
+        } else {
+          tbody.innerHTML = items.map((item) => {
+            const srcClass = item.source === "event" ? "badge-event" : "badge-resp";
+            const srcLabel = item.source === "event" ? "Events" : "全仓";
+            const loc = item.line_number ? `${item.file_path}:${item.line_number}` : (item.file_path || "--");
+            const safeUrl = safeHttpUrl(item.repo_url);
+            const repoHtml = safeUrl
+              ? `<a class="repo-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.repo_name || safeUrl)}</a>`
+              : `<span>${escapeHtml(item.repo_name || "--")}</span>`;
+            const baseUrlHtml = item.base_url
+              ? `<div class="base-url-tag">Base URL: ${escapeHtml(item.base_url)}</div>`
+              : "";
+            return (
+              `<tr>` +
+              `<td style="white-space:nowrap;color:var(--muted)">${escapeHtml(item.time || "--")}</td>` +
+              `<td><span class="badge ${srcClass}">${srcLabel}</span></td>` +
+              `<td><span class="badge badge-vendor">${escapeHtml(item.vendor || "Other")}</span>` +
+              `<div style="margin-top:4px;font-size:12px;color:#334155">${escapeHtml(item.rule || "")}</div></td>` +
+              `<td>${repoHtml}<div class="file-loc">${escapeHtml(loc)}</div>${baseUrlHtml}</td>` +
+              `<td><code class="snippet-code">${escapeHtml(item.snippet || "")}</code></td>` +
+              `</tr>`
+            );
+          }).join("");
+        }
+
+        const totalPages = Math.max(1, Math.ceil(state.total / state.pageSize));
+        document.getElementById("page-info").textContent =
+          `第 ${state.page + 1} / ${totalPages} 页（共 ${state.total} 条）`;
+        document.getElementById("prev-btn").disabled = state.page <= 0;
+        document.getElementById("next-btn").disabled = (state.page + 1) >= totalPages;
+      }
+
+      function updateVendorSelect(vendors) {
+        const select = document.getElementById("filter-vendor");
+        const prev = select.value;
+        select.innerHTML = '<option value="">全部厂商</option>' +
+          vendors.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join("");
+        if (vendors.includes(prev)) {
+          select.value = prev;
+        }
+      }
+
+      async function loadReports() {
+        try {
+          const resp = await fetch("/api/reports");
+          const data = await resp.json();
+          const select = document.getElementById("filter-report");
+          const prev = select.value;
+          const reports = Array.isArray(data.reports) ? data.reports : [];
+          select.innerHTML = '<option value="">全部报告 + 实时</option>' +
+            reports.map((r) => {
+              const tag = r.source === "event" ? "[Events]" : "[全仓]";
+              return `<option value="${escapeHtml(r.name)}">${tag} ${escapeHtml(r.name)} (${r.hits_count})</option>`;
+            }).join("");
+          if (reports.some((r) => r.name === prev)) {
+            select.value = prev;
+          }
+        } catch (err) {
+          console.error("加载报告列表失败:", err);
+        }
+      }
+
+      async function loadStatus() {
+        try {
+          const resp = await fetch("/api/status");
+          const data = await resp.json();
+          applyStatus(data);
+        } catch (err) {
+          console.error("加载实时状态失败:", err);
+        }
+      }
+
+      async function loadFindings() {
+        const params = new URLSearchParams({
+          report: document.getElementById("filter-report").value,
+          source: document.getElementById("filter-source").value,
+          vendor: document.getElementById("filter-vendor").value,
+          q: document.getElementById("filter-query").value.trim(),
+          limit: String(state.pageSize),
+          offset: String(state.page * state.pageSize),
+        });
+        try {
+          const resp = await fetch("/api/findings?" + params.toString());
+          const data = await resp.json();
+          renderFindings(data);
+          state.lastFindingsRefresh = Date.now();
+        } catch (err) {
+          console.error("加载命中结果失败:", err);
+        }
+      }
+
+      function connectSSE() {
+        const dot = document.getElementById("sse-dot");
+        const txt = document.getElementById("sse-text");
+        if (typeof EventSource === "undefined") {
+          txt.textContent = "轮询模式";
+          return;
+        }
+        try {
+          const es = new EventSource("/api/stream");
+          state.eventSource = es;
+          es.onopen = () => {
+            dot.style.background = "#059669";
+            txt.textContent = "实时推送已连接";
+          };
+          es.addEventListener("status", (evt) => {
+            try {
+              const data = JSON.parse(evt.data);
+              applyStatus(data);
+              if (Date.now() - state.lastFindingsRefresh >= 2500) {
+                loadReports();
+                loadFindings();
+              }
+            } catch (e) {
+              console.error("SSE 数据解析失败:", e);
+            }
+          });
+          es.onerror = () => {
+            dot.style.background = "#d97706";
+            txt.textContent = "重连中（轮询兜底）";
+          };
+        } catch (err) {
+          txt.textContent = "轮询模式";
+        }
+      }
+
+      function init() {
+        document.getElementById("filter-report").addEventListener("change", () => {
+          state.page = 0;
+          loadFindings();
+        });
+        document.getElementById("filter-source").addEventListener("change", () => {
+          state.page = 0;
+          loadFindings();
+        });
+        document.getElementById("filter-vendor").addEventListener("change", () => {
+          state.page = 0;
+          loadFindings();
+        });
+        document.getElementById("filter-query").addEventListener("input", debounce(() => {
+          state.page = 0;
+          loadFindings();
+        }, 250));
+        document.getElementById("prev-btn").addEventListener("click", () => {
+          if (state.page > 0) {
+            state.page -= 1;
+            loadFindings();
+          }
+        });
+        document.getElementById("next-btn").addEventListener("click", () => {
+          state.page += 1;
+          loadFindings();
+        });
+        document.getElementById("refresh-btn").addEventListener("click", () => {
+          loadStatus();
+          loadReports();
+          loadFindings();
+        });
+        document.getElementById("autoscroll-btn").addEventListener("click", (e) => {
+          state.autoScroll = !state.autoScroll;
+          e.target.textContent = "自动滚底: " + (state.autoScroll ? "开" : "关");
+        });
+
+        loadStatus();
+        loadReports();
+        loadFindings();
+        connectSSE();
+        setInterval(loadStatus, 5000);
+        setInterval(() => {
+          loadReports();
+          loadFindings();
+        }, 10000);
+      }
+
+      document.addEventListener("DOMContentLoaded", init);
+    })();
+  </script>
+</body>
+</html>

@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from config import AI_FILE_SCOPED_CODE_QUERIES
+from config import AI_FILE_SCOPED_CODE_QUERIES, parse_github_tokens
 from github_scanner import (
     CoreRateLimitExceededError,
     GitHubScanner,
@@ -642,6 +642,60 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
             self.assertTrue(history.is_scanned("acme/repo1"))
             # repo2 在总超时中断，不能被误标为已扫描
             self.assertFalse(history.is_scanned("acme/repo2-huge"))
+
+    def test_raw_githubusercontent_direct_fetch_avoids_core_api_and_falls_back_on_error(self):
+        """公开文件优先走 raw.githubusercontent.com 直链省 Core 配额；异常时回退 get_contents()。"""
+        scanner = GitHubScanner.__new__(GitHubScanner)
+        scanner._repo_cache = {}
+        scanner._branch_cache = {"acme/demo": "main"}
+        scanner._raw_session = MagicMock()
+        scanner.github = MagicMock()
+
+        # 场景 1: raw 直链 200 成功 -> 不触发任何 PyGithub get_repo/get_contents 请求
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.headers = {"Content-Length": "40"}
+        ok_resp.iter_content.return_value = [b'OPENAI_API_KEY = "hello"\n']
+        ok_resp.__enter__.return_value = ok_resp
+        ok_resp.__exit__.return_value = False
+        scanner._raw_session.get.return_value = ok_resp
+
+        text = scanner.get_file_content("acme/demo", "src/app.py")
+        self.assertEqual(text, 'OPENAI_API_KEY = "hello"\n')
+        scanner.github.get_repo.assert_not_called()
+
+        # 场景 2: raw 直链返回 500 -> 自动回退到 PyGithub get_contents()
+        err_resp = MagicMock()
+        err_resp.status_code = 500
+        err_resp.headers = {}
+        err_resp.__enter__.return_value = err_resp
+        err_resp.__exit__.return_value = False
+        scanner._raw_session.get.return_value = err_resp
+
+        fake_repo = MagicMock()
+        fake_repo.get_contents.return_value = SimpleNamespace(
+            size=20,
+            decoded_content=b"fallback content",
+        )
+        scanner.github.get_repo.return_value = fake_repo
+
+        text2 = scanner.get_file_content("acme/demo", "src/private.py")
+        self.assertEqual(text2, "fallback content")
+        fake_repo.get_contents.assert_called_once_with("src/private.py")
+
+    def test_multi_token_parsing_and_rotation(self):
+        tokens = parse_github_tokens("tok_a, tok_b\ntok_a", "tok_c")
+        self.assertEqual(tokens, ["tok_a", "tok_b", "tok_c"])
+
+        scanner = GitHubScanner.__new__(GitHubScanner)
+        c1, c2 = MagicMock(), MagicMock()
+        scanner._clients = [c1, c2]
+        scanner._client_index = 0
+        scanner.github = c1
+        self.assertTrue(scanner.rotate_token())
+        self.assertIs(scanner.github, c2)
+        self.assertTrue(scanner.rotate_token())
+        self.assertIs(scanner.github, c1)
 
 
 if __name__ == "__main__":

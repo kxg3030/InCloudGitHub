@@ -2,6 +2,7 @@
 配置文件 - InCloud GitHub 云上扫描器
 """
 import os
+from typing import List, Optional
 from dotenv import load_dotenv
 
 # 加载环境变量
@@ -15,14 +16,36 @@ def _parse_bool_env(name: str, default: bool) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
-# GitHub 配置
+def parse_github_tokens(raw_tokens: Optional[str] = None, fallback_token: str = "") -> list:
+    """解析逗号/换行分隔的多 GitHub Token 池（向后兼容单 GITHUB_TOKEN）。"""
+    source = raw_tokens if raw_tokens is not None else os.getenv("GITHUB_TOKENS", "")
+    tokens = []
+    if source:
+        for part in source.replace("\n", ",").split(","):
+            cleaned = part.strip()
+            if cleaned and cleaned not in tokens:
+                tokens.append(cleaned)
+    single = (fallback_token or os.getenv("GITHUB_TOKEN", "")).strip()
+    if single and single not in tokens:
+        tokens.append(single)
+    return tokens
+
+
+# GitHub 配置（支持单 GITHUB_TOKEN 或逗号分隔 GITHUB_TOKENS 多 Token 轮换池）
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
+GITHUB_TOKENS = parse_github_tokens(os.getenv("GITHUB_TOKENS", ""), GITHUB_TOKEN)
 
 # 扫描与输出配置
 SCAN_INTERVAL_HOURS = int(os.getenv("SCAN_INTERVAL_HOURS", 24))
 OUTPUT_DIR = os.getenv("OUTPUT_DIR", "./scan_reports")
 ARCHIVE_DIR = os.getenv("ARCHIVE_DIR", OUTPUT_DIR)
 EVENT_CURSOR_FILE = os.getenv("EVENT_CURSOR_FILE", "./scan_history/event_cursor.json")
+LIVE_STATUS_FILE = os.getenv("LIVE_STATUS_FILE", "./scan_history/live_status.json")
+
+# 本地实时看板默认配置（默认仅绑定本机回环 127.0.0.1，防止局域网/公网暴露）
+DASHBOARD_HOST = os.getenv("DASHBOARD_HOST", "127.0.0.1").strip() or "127.0.0.1"
+DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", 8765))
+DASHBOARD_TOKEN = os.getenv("DASHBOARD_TOKEN", "").strip()
 
 # 默认不做脱敏（保留可选开关用于需要脱敏的场景）
 MASK_SECRETS = _parse_bool_env("MASK_SECRETS", False)
@@ -84,6 +107,10 @@ SENSITIVE_PATTERNS = [
     r"gsk_[a-zA-Z0-9]{32,}",
     # xAI (Grok) API Key
     r"xai-[a-zA-Z0-9_-]{32,}",
+    # Replicate / Perplexity / Fireworks 强前缀密钥
+    r"\br8_[a-zA-Z0-9]{32,}",
+    r"\bpplx-[a-zA-Z0-9]{32,}",
+    r"\bfw_[a-zA-Z0-9]{32,}",
 
     # ===== 常见环境变量名模式 (snake_case，使用 \b 防止被更短的子串变量名抢先匹配) =====
     # Azure Claude / Azure AI Foundry
@@ -123,7 +150,9 @@ SENSITIVE_PATTERNS = [
     r'\bOPENROUTER_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
     r'\bopenrouter_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
 
-    # Google AI Studio / Gemini API
+    # Google AI Studio / Gemini API（含新一代 google-genai 与 Vercel AI SDK 变量）
+    r'\bGOOGLE_GENAI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
+    r'\bGOOGLE_GENERATIVE_AI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
     r'\bGOOGLE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
     r'\bgoogle_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
     r'\bGEMINI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
@@ -134,8 +163,13 @@ SENSITIVE_PATTERNS = [
     r'\bVERTEX_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
     r'\bGOOGLE_CLOUD_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
 
-    # DeepSeek / Groq / xAI / Hugging Face / Cohere
+    # DeepSeek / Groq / xAI / Hugging Face / Cohere / 主流云厂商与推理平台
     r'\bDEEPSEEK_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bDASHSCOPE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bMOONSHOT_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bZHIPU_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bPERPLEXITY_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bREPLICATE_API_TOKEN[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
     r'\bGROQ_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
     r'\bXAI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
     r'\bHUGGINGFACE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
@@ -194,19 +228,23 @@ AI_REPO_SEARCH_QUERIES = [
 AUTO_DISCOVERY_MODE = os.getenv("AUTO_DISCOVERY_MODE", "hybrid")
 RECENT_PUSH_DAYS = int(os.getenv("RECENT_PUSH_DAYS", 7))
 
-# GitHub REST /search/code 精准文件限定查询（严格遵循旧版 REST 语法：filename:/extension:，禁用仅网页版支持的 path:*.env 与括号 OR）
+# GitHub REST /search/code 精准文件限定查询（严格遵循旧版 REST 语法：filename:/extension: + -test -example 降噪，禁用仅网页版支持的 path:*.env 与括号 OR）
 AI_FILE_SCOPED_CODE_QUERIES = [
-    "OPENAI_API_KEY filename:.env",
-    "ANTHROPIC_API_KEY filename:.env",
-    "GEMINI_API_KEY filename:.env",
-    "OPENROUTER_API_KEY filename:.env",
-    "AZURE_OPENAI_API_KEY filename:.env",
-    "AWS_BEARER_TOKEN_BEDROCK filename:.env",
-    "sk-proj- extension:json",
-    "sk-ant- extension:json",
-    "sk-proj- extension:yml",
-    "sk-ant- extension:yaml",
-    "AIzaSy extension:json",
+    "OPENAI_API_KEY filename:.env -test -example",
+    "OPENAI_API_KEY filename:.env.production -test",
+    "ANTHROPIC_API_KEY filename:.env -test -example",
+    "GEMINI_API_KEY filename:.env -test -example",
+    "GOOGLE_GENAI_API_KEY filename:.env -test -example",
+    "OPENROUTER_API_KEY filename:.env -test -example",
+    "AZURE_OPENAI_API_KEY filename:.env -test -example",
+    "AWS_BEARER_TOKEN_BEDROCK filename:.env -test -example",
+    "OPENAI_API_KEY filename:docker-compose.yml -test",
+    "API_KEY filename:terraform.tfvars -test",
+    "sk-proj- extension:json -test -example",
+    "sk-ant- extension:json -test -example",
+    "sk-proj- extension:yml -test -example",
+    "sk-ant- extension:yaml -test -example",
+    "AIzaSy extension:json -test -example",
 ]
 
 # GitHub 搜索关键词（高精准前缀与主流云厂商环境变量优先）

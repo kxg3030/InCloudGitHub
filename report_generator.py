@@ -104,6 +104,7 @@ class ReportGenerator:
                         line_number=line_number,
                         pattern=pattern,
                         snippet=snippet,
+                        base_url=finding.get("base_url", ""),
                     )
                 )
 
@@ -128,6 +129,7 @@ class ReportGenerator:
         pattern: str,
         snippet: str,
         fallback_rule: str = "",
+        base_url: str = "",
     ) -> List[str]:
         """生成统一的分块纯文本单条命中记录（供全仓报告与 Events 每日汇总共用）。"""
         location = f"{file_path}:{line_number}" if line_number else file_path
@@ -135,15 +137,17 @@ class ReportGenerator:
         cleaned_snippet = snippet.strip()
         if len(cleaned_snippet) > _MAX_LINE_PREVIEW_CHARS:
             cleaned_snippet = cleaned_snippet[:_MAX_LINE_PREVIEW_CHARS] + "..."
-        return [
+        block = [
             f"[{index}]",
             f"时间: {scan_time}",
             f"仓库地址: {repo_url}",
             f"文件路径: {location}",
             f"匹配规则: {rule_desc}",
-            f"代码片段: {cleaned_snippet}",
-            "",
         ]
+        if base_url:
+            block.append(f"关联地址: {base_url}")
+        block.extend([f"代码片段: {cleaned_snippet}", ""])
+        return block
 
     @staticmethod
     def build_run_summary(
@@ -242,6 +246,12 @@ class ReportGenerator:
             return "Groq API Key (gsk_...)"
         if pattern.startswith("xai-"):
             return "xAI API Key (xai-...)"
+        if "r8_" in pattern:
+            return "Replicate API Token (r8_...)"
+        if "pplx-" in pattern:
+            return "Perplexity API Key (pplx-...)"
+        if "fw_" in pattern:
+            return "Fireworks AI API Key (fw_...)"
         if "AWS_BEARER_TOKEN_BEDROCK" in pattern or "BEDROCK_API_KEY" in pattern or "bedrockApiKey" in pattern:
             return "AWS Bedrock API Key 赋值"
         if "AWS_SECRET_ACCESS_KEY" in pattern or "aws_secret_access_key" in pattern or "awsSecretAccessKey" in pattern:
@@ -280,12 +290,24 @@ class ReportGenerator:
             return "ANTHROPIC_API_KEY 环境变量赋值"
         if "CLAUDE_API_KEY" in pattern or "claude_api_key" in pattern:
             return "CLAUDE_API_KEY 环境变量赋值"
+        if "GOOGLE_GENAI_API_KEY" in pattern or "GOOGLE_GENERATIVE_AI_API_KEY" in pattern:
+            return "Google GenAI / Gemini API Key 赋值"
         if "GEMINI_API_KEY" in pattern or "gemini_api_key" in pattern or "geminiApiKey" in pattern or "GeminiApiKey" in pattern:
             return "Google AI Studio / Gemini API Key 赋值"
         if "GOOGLE_API_KEY" in pattern or "google_api_key" in pattern or "googleApiKey" in pattern:
             return "GOOGLE_API_KEY 赋值"
         if "DEEPSEEK_API_KEY" in pattern:
             return "DEEPSEEK_API_KEY 环境变量赋值"
+        if "DASHSCOPE_API_KEY" in pattern:
+            return "阿里云百炼 DASHSCOPE_API_KEY 赋值"
+        if "MOONSHOT_API_KEY" in pattern:
+            return "Moonshot (Kimi) API Key 赋值"
+        if "ZHIPU_API_KEY" in pattern:
+            return "智谱 AI (GLM) API Key 赋值"
+        if "PERPLEXITY_API_KEY" in pattern:
+            return "Perplexity API Key 赋值"
+        if "REPLICATE_API_TOKEN" in pattern:
+            return "Replicate API Token 赋值"
         if "OPENROUTER_API_KEY" in pattern:
             return "OPENROUTER_API_KEY 环境变量赋值"
         if "GROQ_API_KEY" in pattern:

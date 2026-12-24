@@ -254,6 +254,38 @@ class TestSecretDetector(unittest.TestCase):
         self.assertGreater(detector.calculate_bpe_token_efficiency(camel_fake), 3.2)
         self.assertLess(detector.calculate_bpe_token_efficiency(random_val), 3.2)
 
+    def test_decodes_escaped_variants_extracts_context_base_url_and_filters_aws_doc_examples(self):
+        """融合能力：转义解码、上下文 Base URL 关联、重叠长命中覆盖、AWS 示例与 4 字符重复块过滤、新平台识别。"""
+        escaped_key = SYNTHETIC_OPENAI_PROJ.replace("-", r"\u002d")
+        text = "\n".join([
+            'OPENAI_BASE_URL = "https://relay.acme-gateway.io/v1"',
+            f'OPENAI_API_KEY = "{escaped_key}"',
+            'AWS_EXAMPLE = "AKIAIOSFODNN7EXAMPLE"',
+            'QUAD_REPEAT = "sk-ant-api03-AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555FFFF6666"',
+            'GOOGLE_GENAI_API_KEY = "AIzaSyQ7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0e"',
+            'DASHSCOPE_API_KEY = "ds_Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0e"',
+            'REPLICATE = "r8_Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2uN8"',
+            'PERPLEXITY = "pplx-Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2uN8"',
+        ])
+        findings = self.detector.deduplicate_findings(
+            self.detector.detect_secrets_in_text(text, "app/config.py")
+        )
+        by_secret = {item["secret"]: item for item in findings}
+
+        # 转义后的 sk-proj- 被成功还原检出，并正确关联上一行的中转站 Base URL
+        self.assertIn(SYNTHETIC_OPENAI_PROJ, by_secret)
+        self.assertEqual(by_secret[SYNTHETIC_OPENAI_PROJ].get("base_url"), "https://relay.acme-gateway.io/v1")
+
+        # AWS 官方文档固定示例与 AAAA1111BBBB2222 重复块被过滤
+        self.assertNotIn("AKIAIOSFODNN7EXAMPLE", by_secret)
+        self.assertFalse(any("AAAA1111" in s for s in by_secret))
+
+        # 新平台前缀与新官方变量名检出
+        self.assertIn("AIzaSyQ7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0e", by_secret)
+        self.assertIn("ds_Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0e", by_secret)
+        self.assertIn("r8_Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2uN8", by_secret)
+        self.assertIn("pplx-Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2uN8", by_secret)
+
     def test_comment_line_downgrades_strong_prefix_to_medium(self):
         text = f'# backup: "{SYNTHETIC_OPENAI_LEGACY}"\n'
         findings = self.detector.detect_secrets_in_text(text, "app/main.py")

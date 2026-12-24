@@ -71,12 +71,14 @@ class TestConsoleLogger(unittest.TestCase):
             "event_monitor.py",
             "github_events.py",
             "github_scanner.py",
+            "live_status.py",
             "report_generator.py",
             "scan_github.py",
             "scan_history.py",
             "scanner.py",
             "secret_detector.py",
             "shallow_clone_scanner.py",
+            "web_dashboard.py",
         ]
         for filename in py_files:
             content = Path(filename).read_text(encoding="utf-8")

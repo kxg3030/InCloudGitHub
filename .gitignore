@@ -38,6 +38,7 @@ ENV/
 
 # Runtime temporary artifacts (do not commit)
 .run_summary.json
+scan_history/live_status.json
 *.tmp.*
 *.log
 temp_repos/

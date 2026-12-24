@@ -5,6 +5,9 @@ import math
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Set, Tuple
+from urllib.parse import quote
+
+import requests
 
 from config import (
     AI_FILE_SCOPED_CODE_QUERIES,
@@ -23,6 +26,7 @@ from config import (
     RECENT_PUSH_DAYS,
     REPO_SEARCH_DELAY_SECONDS,
     SEARCH_RATE_LIMIT_FALLBACK_SLEEP,
+    parse_github_tokens,
 )
 from console_logger import log_err, log_info, log_scan, log_skip, log_wait, log_warn
 
@@ -229,26 +233,43 @@ def compute_rate_limit_wait_seconds(
 class GitHubScanner:
     """GitHub 仓库扫描器"""
 
-    def __init__(self, token: str = GITHUB_TOKEN):
+    def __init__(self, token: str = GITHUB_TOKEN, tokens: Optional[List[str]] = None):
         """
-        初始化 GitHub 扫描器
+        初始化 GitHub 扫描器（支持单 Token 或多 Token 轮换池，且支持 raw.githubusercontent.com 直链省配额下载）
 
         Args:
-            token: GitHub Personal Access Token
+            token: GitHub Personal Access Token（也支持逗号分隔的多 Token 字符串）
+            tokens: 可选多 Token 列表
         """
-        if not token:
+        resolved_tokens = list(tokens or [])
+        if not resolved_tokens:
+            resolved_tokens = parse_github_tokens(token if "," in str(token or "") else "", token)
+        if not resolved_tokens:
             raise ValueError("GitHub Token is required. Please set GITHUB_TOKEN in .env file")
         if Github is None:
             raise ImportError("PyGithub 未安装，请执行 pip install -r requirements.txt")
 
-        self.github = Github(
-            token,
-            timeout=30,
-            retry=None,
-        )
+        self._tokens: List[str] = resolved_tokens
+        self._clients: List[object] = [
+            Github(tok, timeout=30, retry=None) for tok in self._tokens
+        ]
+        self._client_index = 0
+        self.github = self._clients[0]
         self._repo_cache: Dict[str, object] = {}
+        self._branch_cache: Dict[str, str] = {}
         self._excluded_dirs = set(EXCLUDED_DIRS)
         self._last_request_mono: Dict[str, float] = {}
+        self._raw_session = requests.Session()
+        self._raw_session.headers.update({"User-Agent": "InCloudGitHub-Scanner/2.1"})
+
+    def rotate_token(self) -> bool:
+        """在多 Token 池中轮换到下一个 GitHub 客户端；单 Token 时返回 False。"""
+        clients = getattr(self, "_clients", None)
+        if not clients or len(clients) <= 1:
+            return False
+        self._client_index = (getattr(self, "_client_index", 0) + 1) % len(clients)
+        self.github = clients[self._client_index]
+        return True
 
     def _throttle_bucket(self, bucket: str, min_interval_seconds: float):
         """基于单调时钟对指定接口桶做主动硬节流，避免短时间打满 10/min 或 30/min 配额。"""
@@ -708,7 +729,11 @@ class GitHubScanner:
 
         if not path:
             try:
-                tree = repo.get_git_tree(repo.default_branch, recursive=True)
+                default_branch = getattr(repo, "default_branch", None) or "main"
+                branch_cache = getattr(self, "_branch_cache", None)
+                if isinstance(branch_cache, dict):
+                    branch_cache[repo_full_name] = default_branch
+                tree = repo.get_git_tree(default_branch, recursive=True)
                 if not getattr(tree, "truncated", False):
                     files: List[Dict] = []
                     for element in tree.tree:
@@ -814,8 +839,73 @@ class GitHubScanner:
                 log_warn(f"获取文件列表失败: {e}")
             return []
 
+    def _fetch_raw_file_content(
+        self,
+        repo_full_name: str,
+        file_path: str,
+        branch: str,
+    ) -> Tuple[bool, Optional[str]]:
+        """
+        通过 raw.githubusercontent.com 直链下载公开仓库文件内容（不消耗 GitHub REST Core 5000/h 配额）。
+        返回 (handled, content)：
+        - handled=True 表示已得到明确结果（成功返回文本，或 404/二进制/超限无需回退）；
+        - handled=False 表示网络异常或非预期状态码，调用方回退至 PyGithub get_contents()。
+        """
+        session = getattr(self, "_raw_session", None)
+        if session is None:
+            return False, None
+
+        encoded_path = "/".join(quote(seg, safe="") for seg in file_path.lstrip("/").split("/"))
+        url = f"https://raw.githubusercontent.com/{repo_full_name}/{quote(branch, safe='')}/{encoded_path}"
+        try:
+            with session.get(url, timeout=(6.0, 15.0), stream=True) as resp:
+                if resp.status_code == 404:
+                    return True, None
+                if resp.status_code != 200:
+                    return False, None
+                content_len = resp.headers.get("Content-Length")
+                if content_len:
+                    try:
+                        if int(content_len) > MAX_FILE_SIZE_BYTES:
+                            return True, None
+                    except ValueError:
+                        pass
+                chunks: List[bytes] = []
+                total = 0
+                for chunk in resp.iter_content(chunk_size=16384):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > MAX_FILE_SIZE_BYTES:
+                        return True, None
+                    chunks.append(chunk)
+                raw_bytes = b"".join(chunks)
+                if b"\x00" in raw_bytes[:1024]:
+                    return True, None
+                try:
+                    return True, raw_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    return True, None
+        except requests.RequestException:
+            return False, None
+
     def get_file_content(self, repo_full_name: str, file_path: str) -> Optional[str]:
-        """获取文件内容（复用缓存的 Repository 对象并跳过超大/二进制文件）。"""
+        """
+        获取文件内容：
+        1. 优先通过 raw.githubusercontent.com 直链下载（零 Core API 配额消耗）；
+        2. 失败或私有仓无权直连时自动回退到 PyGithub get_contents() API。
+        """
+        branch_cache = getattr(self, "_branch_cache", None)
+        branch = branch_cache.get(repo_full_name) if isinstance(branch_cache, dict) else None
+        if not branch:
+            repo_cached = self._repo_cache.get(repo_full_name)
+            if repo_cached is not None:
+                branch = getattr(repo_cached, "default_branch", None)
+        if branch:
+            handled, text = self._fetch_raw_file_content(repo_full_name, file_path, branch)
+            if handled:
+                return text
+
         try:
             repo = self._get_repo(repo_full_name)
             content = repo.get_contents(file_path)
@@ -830,6 +920,8 @@ class GitHubScanner:
                 return None
         except GithubException as e:
             if is_github_rate_limit_error(e):
+                if self.rotate_token():
+                    log_warn("当前 Token 触发 Core 限流，已轮换到 Token 池中的下一个 Token")
                 raise CoreRateLimitExceededError(
                     f"读取文件 {repo_full_name}/{file_path} 触发 Core 限流: {e}",
                     remaining=0,

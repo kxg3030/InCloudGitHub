@@ -3,13 +3,16 @@
 """
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Callable, Dict, List, Optional
 from config import (
     AUTO_DISCOVERY_MODE,
     CORE_MIN_RATE_LIMIT_REMAINING,
     DEFAULT_SCAN_TIMEOUT_MINUTES,
+    LIVE_STATUS_FILE,
     MAX_FILES_PER_REPO,
     MAX_REPO_SCAN_SECONDS,
+    OUTPUT_DIR,
     RECENT_PUSH_DAYS,
     SHALLOW_CLONE_TIMEOUT_SECONDS,
 )
@@ -26,6 +29,7 @@ from console_logger import (
     log_warn,
 )
 from github_scanner import CoreRateLimitExceededError, GitHubScanner, prioritize_repo_files
+from live_status import LiveStatusTracker
 from report_generator import ReportGenerator
 from scan_history import ScanHistory
 from secret_detector import SecretDetector
@@ -67,6 +71,7 @@ class CloudScanner:
         max_files_per_repo: int = MAX_FILES_PER_REPO,
         max_repo_scan_seconds: int = MAX_REPO_SCAN_SECONDS,
         monotonic_fn: Callable[[], float] = time.monotonic,
+        live_tracker: Optional[LiveStatusTracker] = None,
     ):
         """
         初始化扫描器
@@ -117,8 +122,44 @@ class CloudScanner:
         self.scan_deadline_mono: Optional[float] = None
         self._stop_requested = False
         self._stop_reason = "completed"
+        self._last_core_remaining: Optional[int] = None
         self.summary_json_path = summary_json_path
         self.last_run_summary: Optional[Dict] = None
+        if live_tracker is not None:
+            self.live_tracker = live_tracker
+        elif output_dir is not None and Path(output_dir).resolve() != Path(OUTPUT_DIR).resolve():
+            # 隔离输出目录（如离线单测临时目录）时，不污染主工作区的 scan_history/live_status.json
+            self.live_tracker = LiveStatusTracker(
+                status_file=str(Path(output_dir) / ".live_status.json")
+            )
+        else:
+            self.live_tracker = LiveStatusTracker(status_file=LIVE_STATUS_FILE)
+
+    def _current_core_remaining(self) -> Optional[int]:
+        if self._last_core_remaining is not None:
+            return self._last_core_remaining
+        if isinstance(self.github_scanner, _REAL_GITHUB_SCANNER_CLS):
+            _, rem = self.github_scanner.is_core_rate_limit_low(CORE_MIN_RATE_LIMIT_REMAINING)
+            if isinstance(rem, int):
+                self._last_core_remaining = rem
+                return rem
+        return None
+
+    def _publish_hits_to_tracker(self, findings: List[Dict]):
+        if not findings:
+            return
+        enriched = []
+        for item in findings:
+            pat = item.get("pattern", "")
+            rule_desc = (
+                ReportGenerator.explain_pattern(pat)
+                if pat
+                else item.get("secret_type", "未知规则")
+            )
+            copy_item = dict(item)
+            copy_item["rule"] = rule_desc
+            enriched.append(copy_item)
+        self.live_tracker.record_hits(enriched, source="resp")
 
     def request_stop(self):
         """供 SIGINT/SIGTERM 信号处理器触发优雅退出并保存当前已扫结果。"""
@@ -173,6 +214,8 @@ class CloudScanner:
         if not (isinstance(res, tuple) and len(res) == 2):
             return False
         is_low, remaining = res
+        if isinstance(remaining, int):
+            self._last_core_remaining = remaining
         if is_low:
             log_wait(
                 f"GitHub Core API 剩余配额低于安全水位 ({remaining} < {CORE_MIN_RATE_LIMIT_REMAINING})，"
@@ -225,21 +268,38 @@ class CloudScanner:
         for idx, repo in enumerate(repos_to_scan, 1):
             if self._stop_requested:
                 self._stop_reason = "interrupted"
-                log_warn(
+                msg = (
                     f"收到停止信号，提前保存当前结果（已完成 {idx - 1}/{total}，剩余 {total - idx + 1} 个留待下轮）"
                 )
+                log_warn(msg)
+                self.live_tracker.add_log("WARN", msg)
                 break
             if self._check_timeout(idx - 1, total):
                 self._stop_reason = "timeout"
+                self.live_tracker.add_log("WARN", f"达到总超时上限，已完成 {idx - 1}/{total}")
                 break
             if self._check_core_rate_limit(idx - 1, total):
                 self._stop_reason = "rate_limit"
+                self.live_tracker.add_log("WAIT", f"Core 剩余配额不足，已完成 {idx - 1}/{total}")
                 break
             log_scan(f"[{idx:>{width}}/{total}] {repo['full_name']}")
+            self.live_tracker.update(
+                stage="扫描仓库中",
+                current_target=repo["full_name"],
+                completed_units=idx - 1,
+                total_units=total,
+                rate_limit_remaining=self._current_core_remaining(),
+            )
+            self.live_tracker.add_log("SCAN", f"[{idx}/{total}] {repo['full_name']}")
             try:
                 findings = self._scan_repository(repo, scan_type=scan_type)
                 if findings:
                     all_findings.extend(findings)
+                    self._publish_hits_to_tracker(findings)
+                    self.live_tracker.add_log(
+                        "HIT",
+                        f"{repo['full_name']} 发现 {len(findings)} 个潜在问题",
+                    )
                     if report_path:
                         self._flush_progress(
                             all_findings,
@@ -247,10 +307,17 @@ class CloudScanner:
                             scan_type=scan_type,
                             report_path=report_path,
                         )
+                self.live_tracker.update(
+                    completed_units=idx,
+                    total_units=total,
+                    rate_limit_remaining=self._current_core_remaining(),
+                    report_path=report_path if (findings and report_path) else None,
+                )
             except CoreRateLimitExceededError as exc:
                 self._stop_reason = "rate_limit"
                 if exc.partial_findings:
                     all_findings.extend(exc.partial_findings)
+                    self._publish_hits_to_tracker(exc.partial_findings)
                     if report_path:
                         self._flush_progress(
                             all_findings,
@@ -263,11 +330,13 @@ class CloudScanner:
                     f"扫描 {repo['full_name']} 中途触发 Core 配额上限，已保留前半段命中且不标记该仓为已扫描，"
                     f"剩余 {total - idx + 1} 个仓库留待下轮继续"
                 )
+                self.live_tracker.add_log("WAIT", f"{repo['full_name']} 中途触发 Core 限流，提前保存")
                 break
             except ScanInterruptedError as exc:
                 self._stop_reason = exc.reason
                 if exc.partial_findings:
                     all_findings.extend(exc.partial_findings)
+                    self._publish_hits_to_tracker(exc.partial_findings)
                     if report_path:
                         self._flush_progress(
                             all_findings,
@@ -280,12 +349,14 @@ class CloudScanner:
                     f"扫描 {repo['full_name']} 中途触发 {exc.reason}，已保留前半段命中且不标记该仓为已扫描，"
                     f"剩余 {total - idx + 1} 个仓库留待下轮继续"
                 )
+                self.live_tracker.add_log("WARN", f"{repo['full_name']} 中途触发 {exc.reason}，提前保存")
                 break
             except KeyboardInterrupt:
                 self._stop_reason = "interrupted"
                 log_warn(
                     f"扫描 {repo['full_name']} 时收到中断信号，提前保存已扫出的 {len(all_findings)} 条命中"
                 )
+                self.live_tracker.add_log("WARN", "收到中断信号，保存已扫结果")
                 break
         return all_findings
 
@@ -313,6 +384,11 @@ class CloudScanner:
         if self.summary_json_path:
             self.report_generator.write_run_summary(run_summary, self.summary_json_path)
 
+        self.live_tracker.finish(
+            stop_reason=self._stop_reason,
+            report_path=final_path,
+            rate_limit_remaining=self._current_core_remaining(),
+        )
         log_done(
             f"扫描完成 ({self._stop_reason}) | 命中数: {len(all_findings)} | 报告文件: {final_path}",
             has_hits=len(all_findings) > 0,
@@ -325,6 +401,7 @@ class CloudScanner:
         scan_start_time = datetime.now()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
+        self.live_tracker.start(mode=f"user:{username}", stage="获取用户仓库列表")
 
         repos = self.github_scanner.get_user_repos(username)
         log_info(f"找到 {len(repos)} 个公开仓库")
@@ -353,6 +430,7 @@ class CloudScanner:
         scan_start_time = datetime.now()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
+        self.live_tracker.start(mode=f"org:{org_name}", stage="获取组织仓库列表")
 
         repos = self.github_scanner.get_org_repos(org_name)
         log_info(f"找到 {len(repos)} 个公开仓库")
@@ -389,6 +467,11 @@ class CloudScanner:
         scan_start_time = datetime.now()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
+        self.live_tracker.start(
+            mode=f"auto:{discovery_mode}",
+            stage=f"搜索候选 AI 仓库 (目标 {max_repos})",
+            total_units=max_repos,
+        )
 
         def is_scanned(repo_full_name: str) -> bool:
             return self.scan_history.is_scanned(repo_full_name)
@@ -424,6 +507,12 @@ class CloudScanner:
         scan_start_time = datetime.now()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
+        self.live_tracker.start(
+            mode=f"single:{repo_full_name}",
+            stage="扫描单个仓库",
+            total_units=1,
+        )
+        self.live_tracker.update(current_target=repo_full_name)
 
         repo_info = {
             "full_name": repo_full_name,
@@ -432,14 +521,18 @@ class CloudScanner:
         }
         try:
             findings = self._scan_repository(repo_info, scan_type=f"single:{repo_full_name}")
+            if findings:
+                self._publish_hits_to_tracker(findings)
         except CoreRateLimitExceededError as exc:
             self._stop_reason = "rate_limit"
             log_wait(f"扫描 {repo_full_name} 中途触发 Core 配额上限，保存已扫出的部分结果且不标记为已扫描")
             findings = exc.partial_findings
+            self._publish_hits_to_tracker(findings)
         except ScanInterruptedError as exc:
             self._stop_reason = exc.reason
             log_warn(f"扫描 {repo_full_name} 中途触发 {exc.reason}，保存已扫出的部分结果且不标记为已扫描")
             findings = exc.partial_findings
+            self._publish_hits_to_tracker(findings)
         except KeyboardInterrupt:
             self._stop_reason = "interrupted"
             log_warn(f"扫描 {repo_full_name} 时收到中断信号，提前退出")
@@ -460,6 +553,11 @@ class CloudScanner:
         scan_start_time = datetime.now()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
+        self.live_tracker.start(
+            mode="shallow-clone",
+            stage="本地安全浅克隆扫描",
+            total_units=len(urls),
+        )
 
         repos: List[Dict] = []
         for raw_url in urls:
@@ -498,16 +596,33 @@ class CloudScanner:
                     self._stop_reason = "timeout"
                     break
                 log_scan(f"[{idx:>{width}}/{total}] {repo['full_name']} (shallow-clone)")
+                self.live_tracker.update(
+                    stage="本地浅克隆扫描中",
+                    current_target=repo["full_name"],
+                    completed_units=idx - 1,
+                    total_units=total,
+                )
+                self.live_tracker.add_log("SCAN", f"[{idx}/{total}] {repo['full_name']} (shallow-clone)")
                 try:
                     findings = self._scan_repository(repo, scan_type="shallow-clone")
                     if findings:
                         all_findings.extend(findings)
+                        self._publish_hits_to_tracker(findings)
+                        self.live_tracker.add_log(
+                            "HIT",
+                            f"{repo['full_name']} 发现 {len(findings)} 个潜在问题",
+                        )
                         self._flush_progress(
                             all_findings,
                             scan_start_time,
                             scan_type="shallow-clone",
                             report_path=run_report_path,
                         )
+                    self.live_tracker.update(
+                        completed_units=idx,
+                        total_units=total,
+                        report_path=run_report_path if findings else None,
+                    )
                 except KeyboardInterrupt:
                     self._stop_reason = "interrupted"
                     break

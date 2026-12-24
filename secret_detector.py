@@ -3,6 +3,7 @@
 """
 import math
 import re
+import urllib.parse
 from collections import Counter
 from typing import Dict, Iterable, List, Optional, Tuple
 from config import (
@@ -40,6 +41,11 @@ _SECRET_PLACEHOLDER_PATTERNS = [
     re.compile(r"_{3,}"),
     re.compile(r"-{4,}"),
     re.compile(r"\*{3,}"),
+    # 拦截连续 4 字符重复块拼凑的假 Key（如 AAAA1111BBBB2222）
+    re.compile(r"([a-zA-Z0-9])\1{3,}.*([a-zA-Z0-9])\2{3,}"),
+    # AWS 官方文档固定示例密钥
+    re.compile(r"AKIA(?:IOSFODNN7|I44QH8DHB)EXAMPLE", re.IGNORECASE),
+    re.compile(r"EXAMPLEKEY$", re.IGNORECASE),
     re.compile(
         r"(?:placeholder|your[_-]?api[_-]?key|your[_-]?key|my[_-]?api[_-]?key|"
         r"changeme|change[_-]?me|replace[_-]?me|insert[_-]?here|"
@@ -48,6 +54,29 @@ _SECRET_PLACEHOLDER_PATTERNS = [
         re.IGNORECASE,
     ),
 ]
+
+# 上下文伴随 Base URL / Endpoint 提取（借鉴 Github-API-scan 的 (Key, Base_URL) 上下文关联思路）
+_CONTEXT_BASE_URL_ASSIGN_RE = re.compile(
+    r"(?:base[_-]?url|api[_-]?base|openai[_-]?api[_-]?base|openai[_-]?base[_-]?url|"
+    r"anthropic[_-]?base[_-]?url|azure[_-]?openai[_-]?endpoint|endpoint|api[_-]?endpoint|"
+    r"api[_-]?url|proxy[_-]?url)\s*[:=]\s*[\"']?(https?://[^\s\"'<>`,;)}\]]+)[\"']?",
+    re.IGNORECASE,
+)
+_CONTEXT_AZURE_URL_RE = re.compile(r"https://[\w-]+\.openai\.azure\.com[^\s\"'<>`,;)}\]]*", re.IGNORECASE)
+_BASE_URL_BLACKLIST_SUBSTRINGS = (
+    "localhost",
+    "127.0.0.1",
+    "0.0.0.0",
+    "example.com",
+    "test.com",
+    "placeholder",
+    "your-api",
+    "my-api",
+    "docs.python.org",
+    "stackoverflow.com",
+    "github.com",
+    "raw.githubusercontent.com",
+)
 
 # 明显顺序字符拼凑的假密钥特征（在去前缀后的密钥正文小写视图上检测）
 _ALPHA_SEQ_6 = ("abcdef", "fedcba")
@@ -92,12 +121,19 @@ _VENDOR_PATTERN_MARKERS = (
     "AWS_SECRET_ACCESS_KEY",
     "AWSSECRETACCESSKEY",
     "DEEPSEEK",
+    "DASHSCOPE",
+    "MOONSHOT",
+    "ZHIPU",
+    "PERPLEXITY",
+    "REPLICATE",
     "OPENROUTER",
     "GROQ",
     "XAI",
     "HUGGINGFACE",
     "HF_TOKEN",
     "COHERE",
+    "GOOGLE_GENAI",
+    "GOOGLE_GENERATIVE_AI",
     "AZURE_OPENAI",
     "AZUREOPENAI",
     "AZURE_ANTHROPIC",
@@ -189,49 +225,143 @@ class SecretDetector:
         lines = list(enumerate(text.splitlines(), 1))
         return self.detect_secrets_in_lines(lines, file_path=file_path)
 
+    @staticmethod
+    def decode_escaped_variants(line: str) -> List[str]:
+        """
+        解码行内的 URL 编码、Unicode 转义（\\uXXXX）与反斜杠转义（\\/、\\-），
+        捕获 JSON/JS/配置中被转义混淆的密钥；若无转义特征则零开销直接返回原文。
+        """
+        variants = [line]
+        if not line:
+            return variants
+        if not any(marker in line for marker in ("\\u", "\\/", "\\-", "%")):
+            return variants
+
+        decoded = line
+        if "%" in decoded:
+            try:
+                decoded = urllib.parse.unquote(decoded)
+            except Exception:
+                pass
+        if "\\u" in decoded:
+            try:
+                decoded = re.sub(
+                    r"\\u([0-9a-fA-F]{4})",
+                    lambda m: chr(int(m.group(1), 16)),
+                    decoded,
+                )
+            except Exception:
+                pass
+        decoded = decoded.replace("\\/", "/").replace("\\-", "-")
+        if decoded != line:
+            variants.append(decoded)
+        return variants
+
+    @staticmethod
+    def extract_context_base_url(
+        line_map: Dict[int, str],
+        target_line_num: int,
+        window: int = 10,
+    ) -> str:
+        """
+        在命中行前后 ±window 行内提取伴随的 Base URL / Azure Endpoint（过滤 localhost/示例域名），
+        便于识别自建中转站或 Azure 专属入口。
+        """
+        best_dist: Optional[int] = None
+        best_url = ""
+        for ln in range(target_line_num - window, target_line_num + window + 1):
+            text = line_map.get(ln)
+            if not text:
+                continue
+            dist = abs(ln - target_line_num)
+            candidates: List[str] = []
+            for m in _CONTEXT_BASE_URL_ASSIGN_RE.finditer(text):
+                candidates.append(m.group(1).rstrip(".,;"))
+            for m in _CONTEXT_AZURE_URL_RE.finditer(text):
+                candidates.append(m.group(0).rstrip(".,;"))
+
+            for url in candidates:
+                lower_url = url.lower()
+                if any(bad in lower_url for bad in _BASE_URL_BLACKLIST_SUBSTRINGS):
+                    continue
+                if best_dist is None or dist < best_dist:
+                    best_dist = dist
+                    best_url = url
+        return best_url
+
     def detect_secrets_in_lines(
         self,
         lines: Iterable[Tuple[int, str]],
         file_path: str = "",
     ) -> List[Dict]:
         """
-        在带行号的代码行序列中检测敏感信息（复用于全量扫描与 Diff 新增行扫描）
-
-        Args:
-            lines: (line_number, line_content) 序列
-            file_path: 文件路径
-
-        Returns:
-            检测到的敏感信息列表
+        在带行号的代码行序列中检测敏感信息（复用于全量扫描与 Diff 新增行扫描）：
+        - 支持转义变体解码复扫；
+        - 同一行存在重叠命中时保留更长匹配、丢弃被包含的短子串；
+        - 自动关联前后 ±10 行内的 Base URL / Endpoint 上下文。
         """
+        materialized = list(lines)
+        if not materialized:
+            return []
+
+        line_map = {ln: text for ln, text in materialized if text}
         findings: List[Dict] = []
 
-        for line_num, line in lines:
+        for line_num, line in materialized:
             if not line:
                 continue
-            for pattern in self.patterns:
-                for match in pattern.finditer(line):
-                    # 如果正则包含捕获组（如环境变量赋值），提取纯密钥值
-                    if match.lastindex and match.group(1):
-                        secret = match.group(1)
-                    else:
-                        secret = match.group(0)
 
-                    if self._is_likely_example(line, secret):
-                        continue
+            line_candidates: List[Tuple[int, int, str, str, str]] = []
+            for variant in self.decode_escaped_variants(line):
+                for pattern in self.patterns:
+                    for match in pattern.finditer(variant):
+                        if match.lastindex and match.group(1):
+                            secret = match.group(1)
+                            span_start, span_end = match.span(1)
+                        else:
+                            secret = match.group(0)
+                            span_start, span_end = match.span(0)
 
-                    confidence = self._calculate_confidence(secret, line, pattern.pattern)
-                    findings.append(
-                        {
-                            "file_path": file_path,
-                            "line_number": line_num,
-                            "line_content": line.strip(),
-                            "secret": secret,
-                            "secret_type": self.identify_secret_type(secret, pattern.pattern),
-                            "pattern": pattern.pattern,
-                            "confidence": confidence,
-                        }
-                    )
+                        if self._is_likely_example(variant, secret):
+                            continue
+
+                        confidence = self._calculate_confidence(secret, variant, pattern.pattern)
+                        line_candidates.append(
+                            (span_start, span_end, secret, pattern.pattern, confidence)
+                        )
+
+            if not line_candidates:
+                continue
+
+            # 重叠长命中覆盖短命中：按密钥长度降序、置信度降序选择，丢弃被更长命中包含的短子串
+            line_candidates.sort(
+                key=lambda item: (len(item[2]), _CONFIDENCE_RANK.get(item[4], 0)),
+                reverse=True,
+            )
+            kept_secrets: List[str] = []
+            seen_secret_patterns = set()
+            base_url = self.extract_context_base_url(line_map, line_num)
+
+            for _start, _end, secret, pat_str, confidence in line_candidates:
+                if (secret, pat_str) in seen_secret_patterns:
+                    continue
+                if any(secret != other and secret in other for other in kept_secrets):
+                    continue
+                seen_secret_patterns.add((secret, pat_str))
+                kept_secrets.append(secret)
+
+                record = {
+                    "file_path": file_path,
+                    "line_number": line_num,
+                    "line_content": line.strip(),
+                    "secret": secret,
+                    "secret_type": self.identify_secret_type(secret, pat_str),
+                    "pattern": pat_str,
+                    "confidence": confidence,
+                }
+                if base_url:
+                    record["base_url"] = base_url
+                findings.append(record)
 
         return findings
 
@@ -260,7 +390,7 @@ class SecretDetector:
             return True
         if secret.startswith("hf_") and len(secret) >= 30:
             return True
-        if secret.startswith(("gsk_", "xai-")) and len(secret) >= 35:
+        if secret.startswith(("gsk_", "xai-", "r8_", "pplx-", "fw_")) and len(secret) >= 35:
             return True
         return False
 
@@ -423,6 +553,9 @@ class SecretDetector:
                 "hf_",
                 "gsk_",
                 "xai-",
+                "r8_",
+                "pplx-",
+                "fw_",
             ):
                 if body.startswith(prefix):
                     body = body[len(prefix):]
@@ -513,6 +646,12 @@ class SecretDetector:
             return "Groq API Key"
         if secret.startswith("xai-"):
             return "xAI API Key"
+        if secret.startswith("r8_"):
+            return "Replicate API Token"
+        if secret.startswith("pplx-"):
+            return "Perplexity API Key"
+        if secret.startswith("fw_"):
+            return "Fireworks AI API Key"
 
         context = f"{pattern} {secret}".lower()
         if any(
@@ -548,10 +687,20 @@ class SecretDetector:
             return "OpenAI 相关密钥"
         if "anthropic" in context or "claude" in context:
             return "Anthropic 相关密钥"
-        if "gemini" in context or "google_api_key" in context or "googleapikey" in context:
+        if "gemini" in context or "google_api_key" in context or "googleapikey" in context or "google_genai" in context or "google_generative_ai" in context:
             return "Google AI Studio / Gemini 相关密钥"
         if "deepseek" in context:
             return "DeepSeek 相关密钥"
+        if "dashscope" in context:
+            return "阿里云百炼 (DashScope) 相关密钥"
+        if "moonshot" in context:
+            return "Moonshot (Kimi) 相关密钥"
+        if "zhipu" in context:
+            return "智谱 AI (GLM) 相关密钥"
+        if "perplexity" in context:
+            return "Perplexity 相关密钥"
+        if "replicate" in context:
+            return "Replicate 相关密钥"
         if "groq" in context:
             return "Groq 相关密钥"
         if "xai" in context:

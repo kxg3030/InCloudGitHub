@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
 from config import (
+    EVENT_CURSOR_FILE,
     EVENT_MAX_RATE_LIMIT_WAIT_SECONDS,
     EVENT_MIN_RATE_LIMIT_REMAINING,
     EVENT_POLL_INTERVAL_SECONDS,
+    LIVE_STATUS_FILE,
     MASK_SECRETS,
 )
 from console_logger import (
@@ -37,6 +39,7 @@ from event_models import (
     utc_now_iso,
 )
 from github_events import GitHubAuthError, GitHubEventsClient, GitHubEventsError
+from live_status import LiveStatusTracker
 from report_generator import ReportGenerator
 from secret_detector import SecretDetector
 
@@ -57,6 +60,7 @@ class GitHubEventMonitor:
         mask_secrets: Optional[bool] = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         monotonic_fn: Callable[[], float] = time.monotonic,
+        live_tracker: Optional[LiveStatusTracker] = None,
     ):
         self.client = client
         self.detector = detector if detector is not None else SecretDetector()
@@ -71,6 +75,14 @@ class GitHubEventMonitor:
         self._sleep = sleep_fn
         self._monotonic = monotonic_fn
         self._stop_requested = False
+        if live_tracker is not None:
+            self.live_tracker = live_tracker
+        elif Path(self.archiver.cursor_file).resolve() != Path(EVENT_CURSOR_FILE).resolve():
+            self.live_tracker = LiveStatusTracker(
+                status_file=str(Path(self.archiver.cursor_file).parent / ".live_status.json")
+            )
+        else:
+            self.live_tracker = LiveStatusTracker(status_file=LIVE_STATUS_FILE)
 
     def request_stop(self):
         self._stop_requested = True
@@ -390,6 +402,11 @@ class GitHubEventMonitor:
             f"mode={'once' if once else ('continuous' if continuous else f'window:{duration_minutes}m')} | "
             f"mask_secrets={self.mask_secrets}"
         )
+        self.live_tracker.start(
+            mode=f"events:{self.scope_key}",
+            stage="监听 GitHub Events 实时推送流",
+            total_units=max_events if max_events > 0 else 0,
+        )
 
         try:
             while not self._stop_requested:
@@ -439,17 +456,55 @@ class GitHubEventMonitor:
                     run_report_path = Path(stats["report_path"])
 
                 if stats["not_modified"]:
-                    log_idle(
+                    msg = (
                         f"[第 {polls_completed} 轮] 304 Not Modified（无新事件，不消耗核心配额，"
                         f"剩余配额: {stats['rate_limit_remaining']}）"
                     )
+                    log_idle(msg)
+                    self.live_tracker.add_log("IDLE", msg)
                 else:
-                    log_poll(
+                    msg = (
                         f"[第 {polls_completed} 轮] 拉取事件 {stats['raw_events_seen']} 条 | "
                         f"扫描 Push {stats['push_events_scanned']} | 跳过 {stats['push_events_skipped']} | "
-                        f"新归档命中 {stats['written_count']} | 剩余配额: {stats['rate_limit_remaining']}",
-                        has_hits=stats["written_count"] > 0,
+                        f"新归档命中 {stats['written_count']} | 剩余配额: {stats['rate_limit_remaining']}"
                     )
+                    log_poll(msg, has_hits=stats["written_count"] > 0)
+                    self.live_tracker.add_log(
+                        "HIT" if stats["written_count"] > 0 else "POLL",
+                        msg,
+                    )
+
+                if stats["new_findings"]:
+                    self.live_tracker.record_hits(
+                        [
+                            {
+                                "archived_at": item.archived_at,
+                                "repo_url": item.repo_url,
+                                "repo_name": item.repo_name,
+                                "file_path": item.file_path,
+                                "line_number": item.line_number,
+                                "rule": (
+                                    ReportGenerator.explain_pattern(item.pattern)
+                                    if item.pattern
+                                    else item.secret_type
+                                ),
+                                "confidence": item.confidence,
+                                "secret": item.secret,
+                                "line_content": item.line_content,
+                            }
+                            for item in stats["new_findings"]
+                        ],
+                        source="event",
+                    )
+
+                self.live_tracker.update(
+                    stage=f"Events 第 {polls_completed} 轮完成",
+                    current_target=f"scope={self.scope_key} | Push 已扫 {total_push_scanned}",
+                    completed_units=total_push_scanned + total_push_skipped,
+                    total_units=max_events if max_events > 0 else 0,
+                    rate_limit_remaining=stats["rate_limit_remaining"],
+                    report_path=str(run_report_path) if run_report_path else None,
+                )
 
                 if once:
                     stop_reason = "once_completed"
@@ -531,6 +586,11 @@ class GitHubEventMonitor:
         if summary_json_path:
             self.archiver.write_run_summary(run_summary, summary_json_path)
 
+        self.live_tracker.finish(
+            stop_reason=stop_reason,
+            report_path=str(run_report_path) if run_report_path else "",
+            rate_limit_remaining=self.client.last_rate_limit_remaining,
+        )
         report_hint = f" | 报告: {run_report_path}" if run_report_path else ""
         log_done(
             f"Events 采集结束 ({stop_reason}) | 轮询 {polls_completed} 次 | "
