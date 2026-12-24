@@ -33,6 +33,35 @@ _SECRET_PLACEHOLDER_PATTERNS = [
     ),
 ]
 
+# 明显顺序字符拼凑的假密钥特征（在去前缀后的密钥正文小写视图上检测）
+_ALPHA_SEQ_6 = ("abcdef", "fedcba")
+_DIGIT_SEQ_6 = (
+    "012345",
+    "123456",
+    "234567",
+    "345678",
+    "456789",
+    "987654",
+    "876543",
+    "765432",
+    "654321",
+    "543210",
+)
+_ALPHA_LOWER = "abcdefghijklmnopqrstuvwxyz"
+_ALPHA_SEQ_8 = tuple(
+    seq
+    for i in range(len(_ALPHA_LOWER) - 7)
+    for seq in (_ALPHA_LOWER[i : i + 8], _ALPHA_LOWER[i : i + 8][::-1])
+)
+_DIGIT_SEQ_8 = (
+    "01234567",
+    "12345678",
+    "23456789",
+    "98765432",
+    "87654321",
+    "76543210",
+)
+
 # 明确指向特定 AI 厂商或云平台 AI 服务的规则关键词
 _VENDOR_PATTERN_MARKERS = (
     "OPENAI",
@@ -201,6 +230,25 @@ class SecretDetector:
             return True
         return False
 
+    @staticmethod
+    def _has_sequential_fake_pattern(body: str) -> bool:
+        """
+        检测明显由连续字母/数字顺序拼凑的假密钥：
+        1. 同时包含 6 位连续字母（abcdef/fedcba）与 6 位连续数字（如 123456/012345）；
+        2. 或包含 >=8 位连续字母/数字顺序串（如 abcdefgh / 12345678）。
+        单次 6 位短顺序串不单独拦截，避免误杀高熵随机真密钥。
+        """
+        lowered = body.lower()
+        has_alpha_6 = any(seq in lowered for seq in _ALPHA_SEQ_6)
+        has_digit_6 = any(seq in lowered for seq in _DIGIT_SEQ_6)
+        if has_alpha_6 and has_digit_6:
+            return True
+        if any(seq in lowered for seq in _ALPHA_SEQ_8):
+            return True
+        if any(seq in lowered for seq in _DIGIT_SEQ_8):
+            return True
+        return False
+
     def _is_likely_example(self, line: str, secret: str) -> bool:
         """
         判断是否可能是示例代码或占位符
@@ -244,6 +292,10 @@ class SecretDetector:
         for placeholder_re in _SECRET_PLACEHOLDER_PATTERNS:
             if placeholder_re.search(check_target):
                 return True
+
+        # 检查连续字母/数字顺序拼凑的假密钥（如 abcdef + 123456）
+        if self._has_sequential_fake_pattern(body):
+            return True
 
         # 检查代码行中的词边界示例词
         if _EXAMPLE_LINE_PATTERN.search(line):

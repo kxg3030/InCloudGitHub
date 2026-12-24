@@ -22,7 +22,7 @@ from scan_history import ScanHistory
 from scanner import CloudScanner
 
 
-SYNTHETIC_KEY = "sk-proj-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz01234567"
+SYNTHETIC_KEY = "sk-proj-Q7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0eG2uN8rM4kP9vW7"
 # 匹配常见 emoji、符号图标与 Unicode 框线字符
 UNICODE_ICON_RE = re.compile(r"[\u2500-\u257F\u2600-\u27BF\U0001F300-\U0001FAFF]")
 

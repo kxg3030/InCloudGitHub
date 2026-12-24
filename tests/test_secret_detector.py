@@ -4,22 +4,22 @@ import unittest
 from secret_detector import SecretDetector
 
 
-# 合成测试凭据（完全虚构的高熵伪随机串，仅用于离线正则单测）
-SYNTHETIC_OPENAI_PROJ = "sk-proj-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz01234567"
-SYNTHETIC_ANTHROPIC = "sk-ant-api03-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz012345"
-SYNTHETIC_GEMINI = "AIzaSyAbCdEf0123456789_GhIjKlMnOpQrStUv"
-SYNTHETIC_OPENAI_LEGACY = "sk-AbCdEf0123456789GhIjKlMnOpQrStUvWxYz0123456789"
-SYNTHETIC_HF = "hf_AbCdEf0123456789GhIjKlMnOpQrStUvWx"
-SYNTHETIC_GROQ = "gsk_AbCdEf0123456789GhIjKlMnOpQrStUvWxYz"
-SYNTHETIC_XAI = "xai-AbCdEf0123456789GhIjKlMnOpQrStUvWxYz"
-SYNTHETIC_OPENROUTER = "sk-or-v1-" + "0123456789abcdef" * 4
-SYNTHETIC_BEDROCK_ABSK = "ABSKQmVkcm9ja0FwaUtleV9TeW50aGV0aWNfMDEyMzQ1Njc4OWFiY2RlZmdoaWprbG1ub3A="
+# 合成测试凭据（完全虚构的高熵非顺序伪随机串，仅用于离线正则单测）
+SYNTHETIC_OPENAI_PROJ = "sk-proj-Q7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0eG2uN8rM4kP9vW7"
+SYNTHETIC_ANTHROPIC = "sk-ant-api03-Q7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0eG2uN8rM4kP"
+SYNTHETIC_GEMINI = "AIzaSyQ7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0e"
+SYNTHETIC_OPENAI_LEGACY = "sk-Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2uN8rM4kP9vW7"
+SYNTHETIC_HF = "hf_Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2u"
+SYNTHETIC_GROQ = "gsk_Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2uN"
+SYNTHETIC_XAI = "xai-Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2uN"
+SYNTHETIC_OPENROUTER = "sk-or-v1-" + "9f4c2a8b7d1e6053" * 4
+SYNTHETIC_BEDROCK_ABSK = "ABSKQmVkcm9ja0FwaUtleV9TeW50aGV0aWNfUTdtSzlwUjJ2WDhuTDR3Wl90QjZ5"
 SYNTHETIC_AWS_AKIA = "AKIA9A8B7C6D5E4F3G2H"
 SYNTHETIC_AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCY9A8B7C6D5E"
-SYNTHETIC_VERTEX_AQ = "AQ.Ab8RN6SynthKey0123456789_GhIjKlMnOpQrStUvWxYz0123"
+SYNTHETIC_VERTEX_AQ = "AQ.Ab8RN6SynthKeyQ7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0eG2"
 SYNTHETIC_GCP_PEM = (
     "-----BEGIN PRIVATE KEY-----\\n"
-    "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC9Synth0123456789+/=\\n"
+    "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC9SynthQ7mK9pR2vX+/=\\n"
     "-----END PRIVATE KEY-----\\n"
 )
 SYNTHETIC_AZURE_CLAUDE = "azClauDe9a8b7c6d5e4f3g2h1i0j9k8l7m6n"
@@ -162,6 +162,34 @@ class TestSecretDetector(unittest.TestCase):
         ])
         findings = self.detector.detect_secrets_in_text(text, "docs/setup.py")
         self.assertEqual(findings, [])
+
+    def test_filters_sequential_fake_keys_without_dropping_random_keys(self):
+        """拦截含 abcdef + 123456 及超长连续顺序字符的假 Key，同时保留仅含单段短顺序的随机 Key。"""
+        fake_text = "\n".join([
+            '"OPENAI_API_KEY=sk-proj-abcdefghijklmnop123456",',
+            'OPENAI_API_KEY = "sk-proj-abcdefQ9mK2vX123456wZ7pR4"',
+            'OPENAI_API_KEY = "sk-123456_Q9mK_AbCdEf_vX8nL4wZ"',
+            'OPENAI_API_KEY = "sk-fedcbaQ9mK2vX654321wZ7pR4"',
+            'OPENROUTER_API_KEY = "sk-or-v1-' + "0123456789abcdef" * 4 + '"',
+            'OPENAI_API_KEY = "sk-proj-abcdefghQ9mK2vX8nL4wZ7pR4"',
+            'OPENAI_API_KEY = "sk-proj-Q9mK2vX12345678wZ7pR4nL8"',
+        ])
+        self.assertEqual(
+            self.detector.detect_secrets_in_text(fake_text, "plugin-log-store.test.mjs"),
+            [],
+        )
+
+        # 边界保护：仅偶然出现 6 位 abcdef 或 6 位 123456 的高熵随机 Key 不应误杀
+        only_alpha_6 = "sk-proj-Q7mK9pR2vX_abcdef_tB6yC3fH5jD1sA0eG2uN8rM4"
+        only_digit_6 = "sk-proj-Q7mK9pR2vX_123456_tB6yC3fH5jD1sA0eG2uN8rM4"
+        boundary_text = f'key_a = "{only_alpha_6}"\nkey_b = "{only_digit_6}"\n'
+        findings = self.detector.deduplicate_findings(
+            self.detector.detect_secrets_in_text(boundary_text, "app/client.py")
+        )
+        found_secrets = {item["secret"] for item in findings}
+        self.assertEqual(found_secrets, {only_alpha_6, only_digit_6})
+        for item in findings:
+            self.assertEqual(item["confidence"], "high")
 
     def test_comment_line_downgrades_strong_prefix_to_medium(self):
         text = f'# backup: "{SYNTHETIC_OPENAI_LEGACY}"\n'

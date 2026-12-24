@@ -18,8 +18,8 @@ from shallow_clone_scanner import (
 )
 
 
-SYNTHETIC_KEY = "sk-proj-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz01234567"
-OUTSIDE_SECRET = "sk-ant-api03-ZxYvUtSrQpOnMlKjIhGfEdCbA9876543210_Outside"
+SYNTHETIC_KEY = "sk-proj-Q7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0eG2uN8rM4kP9vW7"
+OUTSIDE_SECRET = "sk-ant-api03-M4kP9vW7uN8rG2eA0sD1jH5fC3yB6tZ_wL4nX8vR2pK9mQ7"
 
 
 def _run_git(args, cwd):
@@ -143,7 +143,7 @@ class TestShallowCloneRealGitAndFallback(unittest.TestCase):
     def test_real_local_git_shallow_clone_scans_and_cleans_up_temp_dir(self):
         """真实本机 git 浅克隆端到端测试：检出关键字 + 扫完即删不残留临时目录。"""
         custom_pattern = r"CUSTOM_TEST_MARKER_[A-Za-z0-9]{24}"
-        custom_value = "CUSTOM_TEST_MARKER_AbCdEf0123456789GhIjKlMn"
+        custom_value = "CUSTOM_TEST_MARKER_Q7mK9pR2vX8nL4wZtB6yC3fH"
         with tempfile.TemporaryDirectory() as workspace:
             ws = Path(workspace)
             src_repo = ws / "sample_repo"

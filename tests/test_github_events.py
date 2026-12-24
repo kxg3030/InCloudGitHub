@@ -11,7 +11,7 @@ from github_events import (
 from secret_detector import SecretDetector
 
 
-SYNTHETIC_KEY = "sk-proj-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz01234567"
+SYNTHETIC_KEY = "sk-proj-Q7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0eG2uN8rM4kP9vW7"
 
 
 def _make_response(status_code=200, json_data=None, headers=None, text=""):

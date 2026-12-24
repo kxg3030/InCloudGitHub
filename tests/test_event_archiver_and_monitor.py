@@ -15,8 +15,8 @@ from event_monitor import GitHubEventMonitor
 from github_events import GitHubAuthError, GitHubEventsClient
 
 
-SYNTHETIC_KEY_1 = "sk-proj-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz01234567"
-SYNTHETIC_KEY_2 = "AIzaSyAbCdEf0123456789_GhIjKlMnOpQrStUv"
+SYNTHETIC_KEY_1 = "sk-proj-Q7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0eG2uN8rM4kP9vW7"
+SYNTHETIC_KEY_2 = "AIzaSyQ7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0e"
 UNICODE_ICON_RE = re.compile(r"[\u2500-\u257F\u2600-\u27BF\U0001F300-\U0001FAFF]")
 EVENT_REPORT_NAME_RE = re.compile(r"^scan_event_report_\d{8}_\d{6}\.txt$")
 
