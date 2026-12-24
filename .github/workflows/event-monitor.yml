@@ -1,0 +1,318 @@
+name: AI API Key Scanner - Events Monitor
+
+on:
+  schedule:
+    # 每 15 分钟启动一轮增量窗口采集（每轮运行 8 分钟，尊重 ETag 与 X-Poll-Interval）
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      event_scope:
+        description: 'GitHub Events 监听范围'
+        required: true
+        type: choice
+        default: 'public'
+        options:
+          - 'public'
+          - 'org'
+          - 'user'
+          - 'repo'
+      event_target:
+        description: '监听目标（org/user/owner/repo，public 模式留空）'
+        required: false
+        type: string
+        default: ''
+      duration_minutes:
+        description: '单轮持续采集窗口时长（分钟，0 表示仅单次拉取）'
+        required: false
+        type: number
+        default: 8
+      max_events:
+        description: '单轮最多处理的 PushEvent 数量'
+        required: false
+        type: number
+        default: 120
+      create_issue:
+        description: '发现新命中时是否创建/更新当日告警 Issue'
+        required: false
+        type: boolean
+        default: true
+      mask_secrets:
+        description: '是否启用密钥脱敏（默认不脱敏）'
+        required: false
+        type: boolean
+        default: false
+
+# 并发保护：避免多个采集窗口同时修改 event_cursor.json 或当日归档文件
+concurrency:
+  group: event-monitor
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  event-monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 📥 检出代码
+        uses: actions/checkout@v4
+
+      - name: 🐍 设置 Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 📦 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 📡 执行 GitHub Events API 增量采集与归档
+        id: monitor
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_SCAN_TOKEN }}
+          EVENT_SCOPE: ${{ github.event.inputs.event_scope || 'public' }}
+          EVENT_TARGET: ${{ github.event.inputs.event_target || '' }}
+          DURATION_MINUTES: ${{ github.event.inputs.duration_minutes || '8' }}
+          MAX_EVENTS: ${{ github.event.inputs.max_events || '120' }}
+          MASK_SECRETS_FLAG: ${{ github.event.inputs.mask_secrets || 'false' }}
+        run: |
+          set -o pipefail
+          mkdir -p archives/events archives/summaries scan_history
+
+          CMD=(
+            python scan_github.py
+            --events
+            --event-scope "$EVENT_SCOPE"
+            --max-events "$MAX_EVENTS"
+            --archive-dir ./archives
+            --cursor-file ./scan_history/event_cursor.json
+            --summary-json .run_summary.json
+          )
+
+          if [ "$EVENT_SCOPE" != "public" ]; then
+            if [ -z "$EVENT_TARGET" ]; then
+              echo "❌ event_scope=$EVENT_SCOPE 时必须提供 event_target"
+              exit 1
+            fi
+            CMD+=(--event-target "$EVENT_TARGET")
+          fi
+
+          if [ "$DURATION_MINUTES" = "0" ] || [ "$DURATION_MINUTES" = "0.0" ]; then
+            CMD+=(--once)
+          else
+            CMD+=(--duration-minutes "$DURATION_MINUTES")
+          fi
+
+          if [ "$MASK_SECRETS_FLAG" = "true" ]; then
+            CMD+=(--mask-secrets)
+          fi
+
+          "${CMD[@]}" 2>&1 | tee event_monitor.log
+
+      - name: 📊 解析采集摘要
+        id: analyze
+        if: always()
+        run: |
+          python - << 'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          summary_file = Path('.run_summary.json')
+          out_path = Path(os.environ['GITHUB_OUTPUT'])
+
+          data = {
+              'scope': 'public',
+              'stop_reason': 'unknown',
+              'polls_completed': 0,
+              'raw_events_seen': 0,
+              'push_events_scanned': 0,
+              'push_events_skipped': 0,
+              'total_findings': 0,
+              'high_count': 0,
+              'medium_count': 0,
+              'repos_count': 0,
+              'has_findings': False,
+              'summary_files': [],
+              'archive_files': [],
+              'rate_limit_remaining': '',
+          }
+          if summary_file.exists():
+              data.update(json.loads(summary_file.read_text(encoding='utf-8')))
+
+          latest_summary = data['summary_files'][-1] if data.get('summary_files') else ''
+
+          with out_path.open('a', encoding='utf-8') as f:
+              f.write(f"scope={data['scope']}\n")
+              f.write(f"stop_reason={data['stop_reason']}\n")
+              f.write(f"polls_completed={int(data['polls_completed'])}\n")
+              f.write(f"push_events_scanned={int(data['push_events_scanned'])}\n")
+              f.write(f"total_findings={int(data['total_findings'])}\n")
+              f.write(f"high_count={int(data['high_count'])}\n")
+              f.write(f"medium_count={int(data['medium_count'])}\n")
+              f.write(f"repos_count={int(data['repos_count'])}\n")
+              f.write(f"has_findings={'true' if data['has_findings'] else 'false'}\n")
+              f.write(f"latest_summary_file={latest_summary}\n")
+              f.write(f"rate_limit_remaining={data.get('rate_limit_remaining', '')}\n")
+          PY
+
+      - name: 📝 生成工作流摘要
+        if: always()
+        env:
+          SCOPE: ${{ steps.analyze.outputs.scope }}
+          STOP_REASON: ${{ steps.analyze.outputs.stop_reason }}
+          POLLS: ${{ steps.analyze.outputs.polls_completed }}
+          PUSH_SCANNED: ${{ steps.analyze.outputs.push_events_scanned }}
+          TOTAL_FINDINGS: ${{ steps.analyze.outputs.total_findings }}
+          HIGH_COUNT: ${{ steps.analyze.outputs.high_count }}
+          MEDIUM_COUNT: ${{ steps.analyze.outputs.medium_count }}
+          RATE_REMAINING: ${{ steps.analyze.outputs.rate_limit_remaining }}
+          LATEST_SUMMARY: ${{ steps.analyze.outputs.latest_summary_file }}
+        run: |
+          {
+            echo "# 📡 GitHub Events 增量采集归档报告"
+            echo ""
+            echo "- **监听范围**: \`${SCOPE}\`"
+            echo "- **结束原因**: \`${STOP_REASON}\`"
+            echo "- **轮询次数**: ${POLLS}"
+            echo "- **扫描 PushEvent 数**: ${PUSH_SCANNED}"
+            echo "- **本轮新归档命中**: ${TOTAL_FINDINGS}（高危: ${HIGH_COUNT}，中危: ${MEDIUM_COUNT}）"
+            echo "- **剩余 API 配额**: ${RATE_REMAINING:-N/A}"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$LATEST_SUMMARY" ] && [ -f "$LATEST_SUMMARY" ]; then
+            echo "## 📄 当日汇总预览（${LATEST_SUMMARY}）" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            head -n 100 "$LATEST_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 📤 上传归档与日志 Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: event-archive-${{ github.run_number }}
+          path: |
+            archives/
+            scan_history/event_cursor.json
+            .run_summary.json
+            event_monitor.log
+          retention-days: 90
+          if-no-files-found: ignore
+
+      - name: 💾 提交事件游标与归档汇总
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add scan_history/event_cursor.json || true
+          if [ -d "archives" ] && [ "$(ls -A archives 2>/dev/null)" ]; then
+            git add archives/
+          fi
+
+          if git diff --cached --quiet; then
+            echo "没有新的游标或归档变更需要提交"
+            exit 0
+          fi
+
+          git commit -m "chore(events): 更新事件游标与每日归档汇总 [skip ci]"
+          git pull --rebase origin "${GITHUB_REF_NAME:-main}" || {
+            echo "⚠️ Rebase 冲突，放弃变基并保留当前采集归档"
+            git rebase --abort || true
+            git pull --no-rebase -X ours origin "${GITHUB_REF_NAME:-main}"
+          }
+
+          if ! git push; then
+            echo "⚠️ 推送被远端拒绝（常见原因：仓库开启了 GitHub Push Protection 且归档未脱敏）。归档文件已保存至 Artifact。"
+          else
+            echo "✅ 已提交并推送事件游标与归档"
+          fi
+
+      - name: 🚨 创建或更新当日事件告警 Issue
+        if: |
+          always() &&
+          (github.event_name == 'schedule' || inputs.create_issue == true || github.event.inputs.create_issue == 'true') &&
+          steps.analyze.outputs.has_findings == 'true'
+        uses: actions/github-script@v7
+        env:
+          SCOPE: ${{ steps.analyze.outputs.scope }}
+          TOTAL_FINDINGS: ${{ steps.analyze.outputs.total_findings }}
+          HIGH_COUNT: ${{ steps.analyze.outputs.high_count }}
+          MEDIUM_COUNT: ${{ steps.analyze.outputs.medium_count }}
+          PUSH_SCANNED: ${{ steps.analyze.outputs.push_events_scanned }}
+          LATEST_SUMMARY: ${{ steps.analyze.outputs.latest_summary_file }}
+        with:
+          script: |
+            const fs = require('fs');
+            const today = new Date().toISOString().split('T')[0];
+            const total = Number(process.env.TOTAL_FINDINGS || 0);
+            const high = Number(process.env.HIGH_COUNT || 0);
+            const medium = Number(process.env.MEDIUM_COUNT || 0);
+            const pushScanned = Number(process.env.PUSH_SCANNED || 0);
+            const summaryFile = process.env.LATEST_SUMMARY || '';
+
+            let preview = '';
+            if (summaryFile && fs.existsSync(summaryFile)) {
+              preview = fs.readFileSync(summaryFile, 'utf8').split('\n').slice(0, 120).join('\n');
+            }
+
+            const existingIssues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              labels: 'event-monitor,security',
+              state: 'open'
+            });
+            const todayIssue = existingIssues.data.find(issue => issue.title.includes(today));
+
+            if (todayIssue) {
+              const commentBody = [
+                '## 🔄 Events 增量归档新增命中',
+                '',
+                `- 更新时间 (UTC): ${new Date().toISOString()}`,
+                `- 监听范围: \`${process.env.SCOPE}\``,
+                `- 本轮扫描 PushEvent: ${pushScanned} 个`,
+                `- 本轮新增归档: ${total} 条（高危 ${high} / 中危 ${medium}）`,
+                `- 当日汇总文件: \`${summaryFile || 'N/A'}\``,
+                `- Workflow Run: [#${context.runNumber}](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
+                '',
+                preview ? `<details><summary>查看当日最新汇总预览</summary>\n\n${preview}\n\n</details>` : '',
+              ].join('\n');
+
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: todayIssue.number,
+                body: commentBody
+              });
+            } else {
+              const issueTitle = `📡 [${today}] GitHub Events 监测归档发现新敏感密钥`;
+              const issueBody = [
+                '# 📡 GitHub Events 实时推送监测告警',
+                '',
+                `- 日期 (UTC): ${today}`,
+                `- 监听范围: \`${process.env.SCOPE}\``,
+                `- 本轮扫描 PushEvent: ${pushScanned} 个`,
+                `- 本轮新增归档: ${total} 条（高危 ${high} / 中危 ${medium}）`,
+                `- 当日汇总文件: \`${summaryFile || 'N/A'}\``,
+                `- Workflow Run: [#${context.runNumber}](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
+                '',
+                '## 📄 当日汇总预览',
+                '',
+                preview || '请查看 Artifacts 中的归档文件。',
+                '',
+                `完整归档（JSONL + Markdown 汇总）请下载 [Artifacts](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})。`,
+              ].join('\n');
+
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: issueTitle,
+                body: issueBody,
+                labels: ['security', 'event-monitor']
+              });
+            }

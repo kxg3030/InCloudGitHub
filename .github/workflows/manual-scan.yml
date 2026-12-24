@@ -1,6 +1,5 @@
 name: AI API Key Scanner - Manual Scan
 
-# 仅手动触发
 on:
   workflow_dispatch:
     inputs:
@@ -13,232 +12,247 @@ on:
           - 'user - 扫描指定用户'
           - 'org - 扫描指定组织'
           - 'repo - 扫描单个仓库'
-      
       target:
-        description: '扫描目标（用户名/组织名/仓库全名，auto模式时可留空）'
+        description: '扫描目标（用户名/组织名/owner/repo，auto模式可留空）'
         required: false
         type: string
         default: ''
-      
       max_repos:
         description: '最大扫描仓库数（仅auto模式有效）'
         required: false
         type: number
         default: 50
-      
       create_issue:
         description: '发现问题时是否创建Issue'
         required: false
         type: boolean
         default: true
+      mask_secrets:
+        description: '是否启用密钥脱敏（默认不脱敏）'
+        required: false
+        type: boolean
+        default: false
 
-# 添加权限设置
 permissions:
-  contents: write  # 允许提交代码
-  issues: write    # 允许创建 Issue
+  contents: write
+  issues: write
 
 jobs:
   manual-scan:
     runs-on: ubuntu-latest
-    
+    timeout-minutes: 60
+
     steps:
       - name: 📥 检出代码
         uses: actions/checkout@v4
-      
+
       - name: 🐍 设置 Python 3.10
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      
+
       - name: 📦 安装依赖
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      
-      - name: ⚙️ 配置环境
+
+      - name: 🔍 执行手动扫描
+        id: scan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_SCAN_TOKEN }}
+          OUTPUT_DIR: ./scan_reports
+          SCAN_TYPE: ${{ github.event.inputs.scan_type }}
+          SCAN_TARGET: ${{ github.event.inputs.target }}
+          MAX_REPOS: ${{ github.event.inputs.max_repos }}
+          MASK_SECRETS_FLAG: ${{ github.event.inputs.mask_secrets }}
         run: |
-          echo "GITHUB_TOKEN=${{ secrets.GH_SCAN_TOKEN }}" > .env
-          echo "OUTPUT_DIR=./scan_reports" >> .env
+          set -o pipefail
           mkdir -p scan_reports
-      
-      - name: 🔍 执行扫描 - Auto模式
-        if: startsWith(github.event.inputs.scan_type, 'auto')
-        run: |
-          echo "执行自动扫描，最多扫描 ${{ github.event.inputs.max_repos }} 个仓库"
-          python scan_github.py --auto --max-repos ${{ github.event.inputs.max_repos }}
-      
-      - name: 🔍 执行扫描 - User模式
-        if: startsWith(github.event.inputs.scan_type, 'user')
-        run: |
-          echo "扫描用户: ${{ github.event.inputs.target }}"
-          python scan_github.py --user "${{ github.event.inputs.target }}"
-      
-      - name: 🔍 执行扫描 - Org模式
-        if: startsWith(github.event.inputs.scan_type, 'org')
-        run: |
-          echo "扫描组织: ${{ github.event.inputs.target }}"
-          python scan_github.py --org "${{ github.event.inputs.target }}"
-      
-      - name: 🔍 执行扫描 - Repo模式
-        if: startsWith(github.event.inputs.scan_type, 'repo')
-        run: |
-          echo "扫描仓库: ${{ github.event.inputs.target }}"
-          python scan_github.py --repo "${{ github.event.inputs.target }}"
-      
-      - name: 📊 生成扫描摘要
+
+          CMD=(python scan_github.py --output-dir "$OUTPUT_DIR" --summary-json .run_summary.json)
+          if [ "$MASK_SECRETS_FLAG" = "true" ]; then
+            CMD+=(--mask-secrets)
+          fi
+
+          case "$SCAN_TYPE" in
+            auto*)
+              CMD+=(--auto --max-repos "$MAX_REPOS")
+              ;;
+            user*)
+              if [ -z "$SCAN_TARGET" ]; then
+                echo "❌ user 模式必须填写 target"
+                exit 1
+              fi
+              CMD+=(--user "$SCAN_TARGET")
+              ;;
+            org*)
+              if [ -z "$SCAN_TARGET" ]; then
+                echo "❌ org 模式必须填写 target"
+                exit 1
+              fi
+              CMD+=(--org "$SCAN_TARGET")
+              ;;
+            repo*)
+              if [ -z "$SCAN_TARGET" ]; then
+                echo "❌ repo 模式必须填写 target (owner/repo)"
+                exit 1
+              fi
+              CMD+=(--repo "$SCAN_TARGET")
+              ;;
+            *)
+              echo "❌ 未知扫描类型: $SCAN_TYPE"
+              exit 1
+              ;;
+          esac
+
+          "${CMD[@]}" 2>&1 | tee scan.log
+
+      - name: 📊 解析运行摘要
+        id: analyze
         if: always()
         run: |
-          echo "# 🔍 扫描完成" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**扫描类型**: ${{ github.event.inputs.scan_type }}" >> $GITHUB_STEP_SUMMARY
-          echo "**扫描目标**: ${{ github.event.inputs.target }}" >> $GITHUB_STEP_SUMMARY
-          echo "**执行时间**: $(date)" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          
-          if [ -f scan_reports/*.txt ]; then
-            echo "## 📄 扫描结果" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            head -n 80 scan_reports/*.txt >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
+          python - << 'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          summary_file = Path('.run_summary.json')
+          out_path = Path(os.environ['GITHUB_OUTPUT'])
+
+          data = {
+              'report_path': '',
+              'total_findings': 0,
+              'high_count': 0,
+              'medium_count': 0,
+              'repos_count': 0,
+              'has_findings': False,
+          }
+          if summary_file.exists():
+              data.update(json.loads(summary_file.read_text(encoding='utf-8')))
+
+          with out_path.open('a', encoding='utf-8') as f:
+              f.write(f"report_path={data['report_path']}\n")
+              f.write(f"findings_count={int(data['total_findings'])}\n")
+              f.write(f"high_count={int(data['high_count'])}\n")
+              f.write(f"medium_count={int(data['medium_count'])}\n")
+              f.write(f"has_findings={'true' if data['has_findings'] else 'false'}\n")
+          PY
+
+      - name: 📝 生成工作流摘要
+        if: always()
+        env:
+          SCAN_TYPE: ${{ github.event.inputs.scan_type }}
+          SCAN_TARGET: ${{ github.event.inputs.target }}
+          REPORT_PATH: ${{ steps.analyze.outputs.report_path }}
+          FINDINGS_COUNT: ${{ steps.analyze.outputs.findings_count }}
+        run: |
+          {
+            echo "# 🔍 手动扫描完成"
+            echo ""
+            echo "- **扫描类型**: ${SCAN_TYPE}"
+            echo "- **扫描目标**: ${SCAN_TARGET:-N/A}"
+            echo "- **发现问题数**: ${FINDINGS_COUNT}"
+            echo "- **报告文件**: \`${REPORT_PATH}\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$REPORT_PATH" ] && [ -f "$REPORT_PATH" ]; then
+            echo "## 📄 本次报告预览（前 80 行）" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            head -n 80 "$REPORT_PATH" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
-      
-      - name: 📤 上传报告
+
+      - name: 📤 上传报告 Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: manual-scan-report-${{ github.run_number }}
-          path: scan_reports/
+          path: |
+            scan_reports/
+            scan.log
+            .run_summary.json
           retention-days: 90
           if-no-files-found: ignore
-      
+
       - name: 💾 提交扫描历史和报告
         if: always()
         run: |
-          git config user.name "gaocaipeng"
-          git config user.email "2540225402@qq.com"
-          
-          # 添加扫描历史
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           git add scan_history/
-          
-          # 添加扫描报告
           if [ -d "scan_reports" ] && [ "$(ls -A scan_reports 2>/dev/null)" ]; then
             git add scan_reports/
-            echo "✅ 发现扫描报告，将一并提交"
           fi
-          
-          # 检查是否有更改
+
           if git diff --cached --quiet; then
-            echo "没有新的扫描历史或报告"
-          else
-            # 统计信息
-            HISTORY_CHANGED=$(git diff --cached --name-only | grep "scan_history/" | wc -l | tr -d ' ')
-            REPORTS_CHANGED=$(git diff --cached --name-only | grep "scan_reports/" | wc -l | tr -d ' ')
-            
-            # 提交消息
-            COMMIT_MSG="📝 更新扫描数据 [skip ci]"
-            if [ "$HISTORY_CHANGED" -gt 0 ] && [ "$REPORTS_CHANGED" -gt 0 ]; then
-              COMMIT_MSG="📝 更新扫描历史和报告 [skip ci]"
-            elif [ "$REPORTS_CHANGED" -gt 0 ]; then
-              COMMIT_MSG="📄 添加扫描报告 [skip ci]"
-            fi
-            
-            git commit -m "$COMMIT_MSG"
-            
-            # 同步远程更改，避免并发推送冲突
-            git pull --rebase origin main || {
-              echo "⚠️ Rebase 冲突，尝试使用本地版本"
-              git rebase --abort
-              git pull --rebase --strategy-option=ours origin main
-            }
-            
-            git push
-            echo "✅ 已提交: 历史文件 $HISTORY_CHANGED 个, 报告文件 $REPORTS_CHANGED 个"
+            echo "没有新的扫描历史或报告需要提交"
+            exit 0
           fi
-      
-      - name: 🔔 分析结果
-        id: analyze
-        if: always()
-        run: |
-          if [ -f scan_reports/*.txt ]; then
-            FINDINGS=$(grep "发现的问题总数:" scan_reports/*.txt | grep -oE '[0-9]+' || echo "0")
-            echo "发现 $FINDINGS 个潜在问题"
-            echo "findings_count=$FINDINGS" >> $GITHUB_OUTPUT
-            
-            if [ "$FINDINGS" -gt 0 ]; then
-              echo "has_findings=true" >> $GITHUB_OUTPUT
-            else
-              echo "has_findings=false" >> $GITHUB_OUTPUT
-            fi
-          else
-            echo "findings_count=0" >> $GITHUB_OUTPUT
-            echo "has_findings=false" >> $GITHUB_OUTPUT
+
+          git commit -m "chore(scan): 更新手动扫描历史与报告 [skip ci]"
+          git pull --rebase origin "${GITHUB_REF_NAME:-main}" || {
+            git rebase --abort || true
+            git pull --no-rebase -X ours origin "${GITHUB_REF_NAME:-main}"
+          }
+
+          if ! git push; then
+            echo "⚠️ 推送被远端拒绝（可能触发 GitHub Push Protection）。报告已上传至 Artifact。"
           fi
-      
-      - name: 📢 创建告警Issue
+
+      - name: 📢 创建告警 Issue
         if: |
-          always() && 
-          github.event.inputs.create_issue == 'true' && 
+          always() &&
+          (inputs.create_issue == true || github.event.inputs.create_issue == 'true') &&
           steps.analyze.outputs.has_findings == 'true'
         uses: actions/github-script@v7
         env:
+          REPORT_PATH: ${{ steps.analyze.outputs.report_path }}
           FINDINGS_COUNT: ${{ steps.analyze.outputs.findings_count }}
+          HIGH_COUNT: ${{ steps.analyze.outputs.high_count }}
+          MEDIUM_COUNT: ${{ steps.analyze.outputs.medium_count }}
           SCAN_TYPE: ${{ github.event.inputs.scan_type }}
           SCAN_TARGET: ${{ github.event.inputs.target }}
         with:
           script: |
             const fs = require('fs');
-            const reportDir = 'scan_reports';
-            const findingsCount = process.env.FINDINGS_COUNT;
-            const scanType = process.env.SCAN_TYPE;
-            const scanTarget = process.env.SCAN_TARGET;
-            
-            if (fs.existsSync(reportDir)) {
-              const files = fs.readdirSync(reportDir);
-              if (files.length > 0) {
-                const reportPath = `${reportDir}/${files[0]}`;
-                const content = fs.readFileSync(reportPath, 'utf8');
-                const preview = content.split('\n').slice(0, 120).join('\n');
-                
-                const issueTitle = `🚨 [手动扫描] 发现 ${findingsCount} 个潜在密钥泄露`;
-                const issueBody = [
-                  '# 🔍 手动扫描报告',
-                  '',
-                  '## 扫描信息',
-                  '',
-                  `- 扫描类型: ${scanType}`,
-                  `- 扫描目标: ${scanTarget}`,
-                  `- 执行时间: ${new Date().toLocaleString('zh-CN')}`,
-                  `- 发现问题数: ${findingsCount}`,
-                  `- Workflow Run: [#${context.runNumber}](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
-                  '',
-                  '## 📄 报告预览',
-                  '',
-                  '```',
-                  preview,
-                  '```',
-                  '',
-                  '## 🔗 完整报告',
-                  '',
-                  `请从 [Artifacts](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}) 下载完整报告。`,
-                  '',
-                  '## ⚠️ 建议操作',
-                  '',
-                  '1. 立即检查报告中标记的高置信度问题',
-                  '2. 轮换所有泄露的 API 密钥',
-                  '3. 使用环境变量或密钥管理服务',
-                  '4. 更新 .gitignore 防止未来泄露',
-                  '',
-                  '---',
-                  '*此 Issue 由 GitHub Actions 自动创建*'
-                ].join('\n');
-                
-                await github.rest.issues.create({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  title: issueTitle,
-                  body: issueBody,
-                  labels: ['security', 'manual-scan', 'needs-review']
-                });
-              }
+            const reportPath = process.env.REPORT_PATH;
+            if (!reportPath || !fs.existsSync(reportPath)) {
+              core.warning(`未找到报告文件: ${reportPath}`);
+              return;
             }
 
+            const content = fs.readFileSync(reportPath, 'utf8');
+            const preview = content.split('\n').slice(0, 120).join('\n');
+            const findingsCount = process.env.FINDINGS_COUNT;
+            const highCount = process.env.HIGH_COUNT;
+            const mediumCount = process.env.MEDIUM_COUNT;
+
+            const issueTitle = `🚨 [手动扫描] 发现 ${findingsCount} 个潜在密钥泄露`;
+            const issueBody = [
+              '# 🔍 手动扫描报告',
+              '',
+              `- 扫描类型: ${process.env.SCAN_TYPE}`,
+              `- 扫描目标: ${process.env.SCAN_TARGET || 'N/A'}`,
+              `- 执行时间 (UTC): ${new Date().toISOString()}`,
+              `- 发现问题数: ${findingsCount}（高危 ${highCount} / 中危 ${mediumCount}）`,
+              `- 报告文件: \`${reportPath}\``,
+              `- Workflow Run: [#${context.runNumber}](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
+              '',
+              '## 📄 报告预览',
+              '',
+              '```',
+              preview,
+              '```',
+              '',
+              `完整报告请从 [Artifacts](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}) 下载。`,
+            ].join('\n');
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: issueTitle,
+              body: issueBody,
+              labels: ['security', 'manual-scan']
+            });

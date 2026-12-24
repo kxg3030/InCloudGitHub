@@ -22,6 +22,7 @@ wheels/
 
 # Virtual Environment
 venv/
+.venv/
 env/
 ENV/
 
@@ -35,19 +36,17 @@ ENV/
 # Environment variables
 .env
 
-# Scan reports - 现在提交到仓库（私密仓库安全）
-# scan_reports/ - 不再忽略，需要提交到仓库
-# scan_reports/*.txt - 不再忽略
-
-# Scan history (keep this in repo for tracking)
-# scan_history/ - 不要忽略，需要提交到仓库
-
-# Logs
+# Runtime temporary artifacts (do not commit)
+.run_summary.json
+*.tmp.*
 *.log
+temp_repos/
+
+# Scan reports, event archives & history (tracked for private audit repos)
+# scan_reports/
+# scan_history/
+# archives/
 
 # OS
 .DS_Store
 Thumbs.db
-
-# Temporary files
-temp_repos/

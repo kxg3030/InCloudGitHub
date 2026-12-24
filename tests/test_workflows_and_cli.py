@@ -1,0 +1,91 @@
+"""GitHub Actions 工作流完整性与 CLI 参数契约校验测试。"""
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import yaml
+
+import scan_github
+
+
+WORKFLOWS_DIR = Path(".github/workflows")
+
+
+class TestWorkflowsAndCLI(unittest.TestCase):
+    def test_workflows_layout_and_valid_yaml(self):
+        """确认冗余 auto-scan.yml 已移除，其余 3 个工作流 YAML 语法与安全规范合规。"""
+        self.assertFalse((WORKFLOWS_DIR / "auto-scan.yml").exists())
+        expected = {"scheduled-scan.yml", "manual-scan.yml", "event-monitor.yml"}
+        actual = {p.name for p in WORKFLOWS_DIR.glob("*.yml")}
+        self.assertEqual(actual, expected)
+
+        for wf_path in sorted(WORKFLOWS_DIR.glob("*.yml")):
+            raw = wf_path.read_text(encoding="utf-8")
+            parsed = yaml.safe_load(raw)
+            self.assertIsInstance(parsed, dict, f"{wf_path.name} 解析失败")
+            self.assertIn("jobs", parsed, f"{wf_path.name} 缺少 jobs")
+
+            # 禁止残留过期文案与旧 Bug
+            self.assertNotIn("发现的问题总数:", raw, f"{wf_path.name} 仍含过期文案")
+            self.assertNotIn("reportFiles[0]", raw, f"{wf_path.name} 仍硬编码读取最旧报告")
+            self.assertNotIn("gaocaipeng", raw, f"{wf_path.name} 仍含硬编码个人信息")
+            self.assertNotIn("2540225402@qq.com", raw, f"{wf_path.name} 仍含硬编码邮箱")
+            self.assertIn("github-actions[bot]", raw, f"{wf_path.name} 应使用 github-actions[bot]")
+            self.assertIn("set -o pipefail", raw, f"{wf_path.name} 应开启 pipefail 防止管道掩盖失败")
+            self.assertIn("--summary-json .run_summary.json", raw)
+
+            # 检查所有 step.run 不得直接插值 github.event.inputs（防止命令注入），并校验内嵌 Python 代码语法
+            for job_cfg in parsed["jobs"].values():
+                for step in job_cfg.get("steps", []):
+                    run_script = step.get("run")
+                    if isinstance(run_script, str):
+                        self.assertIsNone(
+                            re.search(r"\$\{\{\s*github\.event\.inputs\.", run_script),
+                            f"{wf_path.name} step '{step.get('name')}' 的 run 脚本直接拼接了 inputs",
+                        )
+                        for py_match in re.finditer(
+                            r"python\s+-\s+<<\s+'PY'\n(.*?)\nPY(?:\n|$)",
+                            run_script,
+                            re.DOTALL,
+                        ):
+                            compile(py_match.group(1), f"{wf_path.name}:{step.get('name')}", "exec")
+
+    def test_cli_validates_events_scope_arguments(self):
+        rc_missing_mode = scan_github.main(["--token", "tok"])
+        self.assertEqual(rc_missing_mode, 1)
+
+        rc_missing_target = scan_github.main(
+            ["--events", "--event-scope", "org", "--token", "tok"]
+        )
+        self.assertEqual(rc_missing_target, 1)
+
+        rc_bad_repo = scan_github.main(
+            ["--events", "--event-scope", "repo", "--event-target", "invalid_repo", "--token", "tok"]
+        )
+        self.assertEqual(rc_bad_repo, 1)
+
+    def test_cli_dispatches_events_mode_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_monitor = MagicMock()
+            fake_monitor.run.return_value = {"total_findings": 0}
+            with patch("scan_github.GitHubEventMonitor", return_value=fake_monitor):
+                rc = scan_github.main(
+                    [
+                        "--events",
+                        "--once",
+                        "--token",
+                        "tok",
+                        "--archive-dir",
+                        tmpdir,
+                        "--cursor-file",
+                        str(Path(tmpdir) / "cursor.json"),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            fake_monitor.run.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

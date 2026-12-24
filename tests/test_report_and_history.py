@@ -1,0 +1,178 @@
+"""ReportGenerator、ScanHistory、GitHubScanner 与 CloudScanner 回归测试。"""
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from github_scanner import GitHubScanner, compute_rate_limit_wait_seconds
+from report_generator import ReportGenerator
+from scan_history import ScanHistory
+from scanner import CloudScanner
+
+
+SYNTHETIC_KEY = "sk-proj-AbCdEf0123456789_GhIjKlMnOpQrStUvWxYz01234567"
+
+
+class TestReportGeneratorAndHistory(unittest.TestCase):
+    def test_report_outputs_unmasked_secret_by_default(self):
+        """LBA-7: 报告默认不做脱敏，完整输出原始密钥与代码行。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            generator = ReportGenerator(output_dir=tmpdir)
+            findings = [
+                {
+                    "repo_url": "https://github.com/acme/demo",
+                    "repo_name": "acme/demo",
+                    "file_path": "app/config.py",
+                    "line_number": 12,
+                    "line_content": f'OPENAI_API_KEY = "{SYNTHETIC_KEY}"',
+                    "secret": SYNTHETIC_KEY,
+                    "pattern": r"sk-proj-[a-zA-Z0-9_-]{32,}",
+                    "confidence": "high",
+                    "scan_time": "2026-12-24 10:00:00",
+                }
+            ]
+            report_path = generator.generate_report(
+                findings,
+                datetime.now() - timedelta(seconds=5),
+                scan_type="auto:ai-projects",
+            )
+            content = Path(report_path).read_text(encoding="utf-8")
+            self.assertIn(f"🔐 密钥内容: {SYNTHETIC_KEY}", content)
+            self.assertIn(f'OPENAI_API_KEY = "{SYNTHETIC_KEY}"', content)
+
+    def test_report_supports_optional_masking_when_enabled(self):
+        """显式启用 mask_secrets=True 时对密钥与代码行均脱敏。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            generator = ReportGenerator(output_dir=tmpdir, mask_secrets=True)
+            findings = [
+                {
+                    "repo_url": "https://github.com/acme/demo",
+                    "repo_name": "acme/demo",
+                    "file_path": "app/config.py",
+                    "line_number": 12,
+                    "line_content": f'OPENAI_API_KEY = "{SYNTHETIC_KEY}"',
+                    "secret": SYNTHETIC_KEY,
+                    "pattern": r"sk-proj-[a-zA-Z0-9_-]{32,}",
+                    "confidence": "high",
+                }
+            ]
+            report_path = generator.generate_report(
+                findings,
+                datetime.now(),
+                scan_type="single:acme/demo",
+            )
+            content = Path(report_path).read_text(encoding="utf-8")
+            self.assertNotIn(SYNTHETIC_KEY, content)
+            self.assertIn("sk-p", content)
+
+    def test_run_summary_json_is_machine_readable(self):
+        """LBA-2: write_run_summary 写出准确 JSON 供 Actions 解析。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            summary_path = Path(tmpdir) / "run_summary.json"
+            findings = [
+                {"repo_url": "https://github.com/a/b", "confidence": "high"},
+                {"repo_url": "https://github.com/a/b", "confidence": "medium"},
+            ]
+            summary = ReportGenerator.build_run_summary(
+                report_path="scan_reports/scan_report_20261224.txt",
+                scan_results=findings,
+                scan_type="auto:ai-projects",
+            )
+            ReportGenerator.write_run_summary(summary, str(summary_path))
+            loaded = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(loaded["total_findings"], 2)
+            self.assertEqual(loaded["high_count"], 1)
+            self.assertEqual(loaded["medium_count"], 1)
+            self.assertEqual(loaded["repos_count"], 1)
+            self.assertTrue(loaded["has_findings"])
+            self.assertEqual(loaded["report_path"], "scan_reports/scan_report_20261224.txt")
+
+    def test_cloud_scanner_respects_output_dir_and_writes_summary(self):
+        """LBA-4: CloudScanner 正确透传 output_dir 与 summary_json_path。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "custom_reports"
+            summary_file = Path(tmpdir) / "summary.json"
+            history_file = Path(tmpdir) / "history.json"
+
+            fake_gh = MagicMock()
+            fake_gh.get_repo_files.return_value = [{"path": "app.py", "name": "app.py"}]
+            fake_gh.get_file_content.return_value = f'OPENAI_API_KEY = "{SYNTHETIC_KEY}"\n'
+
+            with patch("scanner.GitHubScanner", return_value=fake_gh), patch(
+                "scanner.ScanHistory", return_value=ScanHistory(str(history_file))
+            ):
+                scanner = CloudScanner(
+                    "dummy_token",
+                    output_dir=str(out_dir),
+                    summary_json_path=str(summary_file),
+                )
+                report_path = scanner.scan_single_repo("acme/demo")
+
+            self.assertEqual(Path(report_path).parent, out_dir)
+            self.assertTrue(Path(report_path).exists())
+            summary = json.loads(summary_file.read_text(encoding="utf-8"))
+            self.assertEqual(summary["total_findings"], 1)
+            self.assertEqual(summary["high_count"], 1)
+            self.assertEqual(summary["report_path"], report_path)
+
+    def test_rate_limit_wait_handles_naive_and_aware_utc_datetimes(self):
+        """LBA-5: UTC 速率限制计算兼容 naive 与 aware datetime 且有上限。"""
+        now_utc = datetime(2026, 12, 24, 10, 0, 0, tzinfo=timezone.utc)
+        naive_reset = datetime(2026, 12, 24, 10, 1, 0)
+        aware_reset = datetime(2026, 12, 24, 10, 1, 0, tzinfo=timezone.utc)
+        far_reset = datetime(2026, 12, 24, 12, 0, 0, tzinfo=timezone.utc)
+
+        self.assertEqual(compute_rate_limit_wait_seconds(naive_reset, now_utc=now_utc), 70.0)
+        self.assertEqual(compute_rate_limit_wait_seconds(aware_reset, now_utc=now_utc), 70.0)
+        self.assertEqual(
+            compute_rate_limit_wait_seconds(far_reset, now_utc=now_utc, max_wait_seconds=120),
+            120.0,
+        )
+
+    def test_github_scanner_uses_git_tree_and_prunes_excluded_dirs(self):
+        """LBA-5: 优先 Git Trees API 且自动过滤 node_modules 和超大文件。"""
+        scanner = GitHubScanner.__new__(GitHubScanner)
+        scanner._repo_cache = {}
+        scanner._excluded_dirs = {"node_modules", "dist"}
+
+        fake_repo = MagicMock()
+        fake_repo.default_branch = "main"
+        fake_repo.get_git_tree.return_value = SimpleNamespace(
+            truncated=False,
+            tree=[
+                SimpleNamespace(type="blob", path="src/main.py", size=120, sha="s1"),
+                SimpleNamespace(type="blob", path="node_modules/a/index.js", size=50, sha="s2"),
+                SimpleNamespace(type="blob", path="big.json", size=5 * 1024 * 1024, sha="s3"),
+                SimpleNamespace(type="tree", path="src", size=0, sha="s4"),
+            ],
+        )
+        scanner.github = MagicMock()
+        scanner.github.get_repo.return_value = fake_repo
+
+        files = scanner.get_repo_files("acme/demo")
+        self.assertEqual([f["path"] for f in files], ["src/main.py"])
+        fake_repo.get_contents.assert_not_called()
+
+    def test_scan_history_can_read_existing_repo_history_readonly(self):
+        existing = Path("scan_history/scanned_repos.json")
+        if existing.exists():
+            history = ScanHistory(str(existing))
+            stats = history.get_statistics()
+            self.assertGreater(stats["total_scanned"], 0)
+
+    def test_scan_history_atomic_save_persists_valid_json(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hist_file = Path(tmpdir) / "scanned_repos.json"
+            history = ScanHistory(str(hist_file))
+            history.mark_as_scanned("acme/demo", findings_count=2, scan_type="single:acme/demo")
+
+            raw = json.loads(hist_file.read_text(encoding="utf-8"))
+            self.assertEqual(raw["total_scanned"], 1)
+            self.assertEqual(raw["repos"]["acme/demo"]["findings_count"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

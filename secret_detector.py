@@ -2,177 +2,301 @@
 敏感信息检测模块
 """
 import re
-from typing import List, Dict, Optional
-from config import SENSITIVE_PATTERNS, EXCLUDED_EXTENSIONS, EXCLUDED_DIRS
+from typing import Dict, Iterable, List, Optional, Tuple
+from config import EXCLUDED_DIRS, EXCLUDED_EXTENSIONS, SENSITIVE_PATTERNS
+
+
+_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
+
+# 词边界示例关键词：避免误杀 latest / contest / attest 等包含 test 子串的正常词
+_EXAMPLE_LINE_PATTERN = re.compile(
+    r"\b(?:example|sample|demo|placeholder|your[_-]api[_-]key|changeme|change[_-]me|"
+    r"replace[_-]me|replace[_-]with|insert[_-]your)\b",
+    re.IGNORECASE,
+)
+
+# 注释行里的示例提示词
+_COMMENT_PREFIXES = ("#", "//", "/*", "*", "<!--")
+
+# 密钥本身的占位符特征（只拦截明显连续占位符，不误杀真实密钥中的单个下划线）
+_SECRET_PLACEHOLDER_PATTERNS = [
+    re.compile(r"x{6,}", re.IGNORECASE),
+    re.compile(r"y{6,}", re.IGNORECASE),
+    re.compile(r"z{6,}", re.IGNORECASE),
+    re.compile(r"_{3,}"),
+    re.compile(r"-{4,}"),
+    re.compile(r"\*{3,}"),
+    re.compile(
+        r"(?:placeholder|your[_-]?api[_-]?key|changeme|change[_-]?me|replace[_-]?me|"
+        r"insert[_-]?here|example[_-]?key|sample[_-]?key|demo[_-]?key)",
+        re.IGNORECASE,
+    ),
+]
+
+# 明确指向特定 AI 厂商的规则关键词
+_VENDOR_PATTERN_MARKERS = (
+    "OPENAI",
+    "ANTHROPIC",
+    "CLAUDE",
+    "GEMINI",
+    "GOOGLE_API_KEY",
+    "DEEPSEEK",
+    "OPENROUTER",
+    "GROQ",
+    "XAI",
+    "HUGGINGFACE",
+    "HF_TOKEN",
+    "COHERE",
+    "AZURE_OPENAI",
+    "AI_API_KEY",
+    "CHAT_API_KEY",
+)
 
 
 class SecretDetector:
     """敏感信息检测器"""
-    
-    def __init__(self, patterns: List[str] = SENSITIVE_PATTERNS):
+
+    def __init__(self, patterns: Optional[List[str]] = None):
         """
         初始化检测器
-        
+
         Args:
-            patterns: 正则表达式模式列表
+            patterns: 正则表达式模式列表，默认使用 config.SENSITIVE_PATTERNS
         """
-        self.patterns = [re.compile(pattern) for pattern in patterns]
-        self.excluded_extensions = EXCLUDED_EXTENSIONS
-        self.excluded_dirs = EXCLUDED_DIRS
-    
+        pattern_list = SENSITIVE_PATTERNS if patterns is None else patterns
+        self.patterns = [re.compile(pattern) for pattern in pattern_list]
+        self.excluded_extensions = tuple(ext.lower() for ext in EXCLUDED_EXTENSIONS)
+        self.excluded_dirs = set(EXCLUDED_DIRS)
+
     def should_scan_file(self, file_path: str) -> bool:
         """
         判断文件是否应该被扫描
-        
+
         Args:
             file_path: 文件路径
-            
+
         Returns:
             是否应该扫描
         """
-        # 检查文件扩展名
-        for ext in self.excluded_extensions:
-            if file_path.lower().endswith(ext):
-                return False
-        
-        # 检查目录
-        path_parts = file_path.split('/')
-        for excluded_dir in self.excluded_dirs:
-            if excluded_dir in path_parts:
-                return False
-        
+        normalized = file_path.replace("\\", "/")
+        lower_path = normalized.lower()
+
+        if any(lower_path.endswith(ext) for ext in self.excluded_extensions):
+            return False
+
+        path_parts = [part for part in normalized.split("/") if part]
+        # 只检查目录段（排除文件名本身，例如 .env 文件不应被 'env' 目录名排除）
+        dir_parts = path_parts[:-1]
+        if any(part in self.excluded_dirs for part in dir_parts):
+            return False
+
         return True
-    
+
     def detect_secrets_in_text(self, text: str, file_path: str = "") -> List[Dict]:
         """
-        在文本中检测敏感信息
-        
+        在完整文本中检测敏感信息
+
         Args:
             text: 要检测的文本内容
             file_path: 文件路径（用于报告）
-            
+
         Returns:
             检测到的敏感信息列表
         """
         if not text:
             return []
-        
-        findings = []
-        lines = text.split('\n')
-        
-        for line_num, line in enumerate(lines, 1):
+        lines = list(enumerate(text.splitlines(), 1))
+        return self.detect_secrets_in_lines(lines, file_path=file_path)
+
+    def detect_secrets_in_lines(
+        self,
+        lines: Iterable[Tuple[int, str]],
+        file_path: str = "",
+    ) -> List[Dict]:
+        """
+        在带行号的代码行序列中检测敏感信息（复用于全量扫描与 Diff 新增行扫描）
+
+        Args:
+            lines: (line_number, line_content) 序列
+            file_path: 文件路径
+
+        Returns:
+            检测到的敏感信息列表
+        """
+        findings: List[Dict] = []
+
+        for line_num, line in lines:
+            if not line:
+                continue
             for pattern in self.patterns:
-                matches = pattern.finditer(line)
-                for match in matches:
-                    # 提取匹配的密钥
-                    secret = match.group(0)
-                    
-                    # 检查是否是注释或示例
+                for match in pattern.finditer(line):
+                    # 如果正则包含捕获组（如环境变量赋值），提取纯密钥值
+                    if match.lastindex and match.group(1):
+                        secret = match.group(1)
+                    else:
+                        secret = match.group(0)
+
                     if self._is_likely_example(line, secret):
                         continue
-                    
-                    findings.append({
-                        'file_path': file_path,
-                        'line_number': line_num,
-                        'line_content': line.strip(),
-                        'secret': secret,
-                        'pattern': pattern.pattern,
-                        'confidence': self._calculate_confidence(secret, line)
-                    })
-        
+
+                    confidence = self._calculate_confidence(secret, line, pattern.pattern)
+                    findings.append(
+                        {
+                            "file_path": file_path,
+                            "line_number": line_num,
+                            "line_content": line.strip(),
+                            "secret": secret,
+                            "secret_type": self.identify_secret_type(secret, pattern.pattern),
+                            "pattern": pattern.pattern,
+                            "confidence": confidence,
+                        }
+                    )
+
         return findings
-    
+
+    @staticmethod
+    def _is_comment_line(line: str) -> bool:
+        stripped = line.lstrip()
+        return stripped.startswith(_COMMENT_PREFIXES)
+
+    @staticmethod
+    def _has_strong_prefix(secret: str) -> bool:
+        if secret.startswith(("sk-proj-", "sk-ant-", "sk-svcacct-")) and len(secret) >= 40:
+            return True
+        if secret.startswith("sk-") and len(secret) >= 35:
+            return True
+        if secret.startswith("AIza") and len(secret) == 39:
+            return True
+        if secret.startswith("hf_") and len(secret) >= 30:
+            return True
+        if secret.startswith(("gsk_", "xai-")) and len(secret) >= 35:
+            return True
+        return False
+
     def _is_likely_example(self, line: str, secret: str) -> bool:
         """
-        判断是否可能是示例代码
-        
-        Args:
-            line: 代码行
-            secret: 检测到的密钥
-            
-        Returns:
-            是否可能是示例
+        判断是否可能是示例代码或占位符
         """
-        line_lower = line.lower()
-        
-        # 检查是否包含示例相关的关键词
-        example_keywords = [
-            'example', 'sample', 'demo', 'test', 'placeholder',
-            'your_api_key', 'your-api-key', 'xxx', 'yyy',
-            'todo', 'replace', 'change_me', 'changeme'
-        ]
-        
-        for keyword in example_keywords:
-            if keyword in line_lower:
+        if not secret:
+            return True
+
+        # 字符多样性过低（例如 sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa）视为占位符
+        body = secret
+        for prefix in ("sk-proj-", "sk-ant-", "sk-svcacct-", "sk-", "AIza", "hf_", "gsk_", "xai-"):
+            if body.startswith(prefix):
+                body = body[len(prefix):]
+                break
+        if len(set(body)) <= 4:
+            return True
+
+        # 检查密钥自身的占位符模式
+        for placeholder_re in _SECRET_PLACEHOLDER_PATTERNS:
+            if placeholder_re.search(secret):
                 return True
-        
-        # 检查密钥是否包含明显的占位符模式
-        placeholder_patterns = [
-            r'x{10,}',  # 多个x
-            r'_+',      # 多个下划线
-            r'\*{3,}',  # 多个星号
-        ]
-        
-        for pattern in placeholder_patterns:
-            if re.search(pattern, secret, re.IGNORECASE):
-                return True
-        
+
+        # 检查代码行中的词边界示例词
+        if _EXAMPLE_LINE_PATTERN.search(line):
+            return True
+
         return False
-    
-    def _calculate_confidence(self, secret: str, line: str) -> str:
+
+    def _calculate_confidence(self, secret: str, line: str, pattern: str = "") -> str:
         """
-        计算置信度
-        
-        Args:
-            secret: 检测到的密钥
-            line: 代码行
-            
-        Returns:
-            置信度等级 (high/medium/low)
+        计算置信度 (high / medium / low)
         """
-        # 高置信度：密钥格式完整且不在注释中
-        if (secret.startswith('sk-') and len(secret) > 40 and 
-            not line.strip().startswith('#') and 
-            not line.strip().startswith('//')):
-            return 'high'
-        
-        # 中等置信度：符合基本模式
-        if len(secret) >= 30:
-            return 'medium'
-        
-        # 低置信度
-        return 'low'
-    
+        is_comment = self._is_comment_line(line)
+        strong_prefix = self._has_strong_prefix(secret)
+
+        if strong_prefix and not is_comment:
+            return "high"
+
+        if strong_prefix and is_comment:
+            return "medium"
+
+        pattern_upper = pattern.upper()
+        is_vendor_assignment = any(marker in pattern_upper for marker in _VENDOR_PATTERN_MARKERS)
+
+        if is_vendor_assignment and len(secret) >= 20 and not is_comment:
+            return "medium"
+
+        # 通用 API_KEY/apiKey 需要更高字符复杂度才判中危
+        has_alpha = any(ch.isalpha() for ch in secret)
+        has_digit = any(ch.isdigit() for ch in secret)
+        if not is_comment and len(secret) >= 24 and len(set(secret)) >= 10 and has_alpha and has_digit:
+            return "medium"
+
+        return "low"
+
+    @staticmethod
+    def identify_secret_type(secret: str, pattern: str = "") -> str:
+        """
+        识别密钥类型（供报告与事件归档统一复用）
+        """
+        if secret.startswith("sk-proj-"):
+            return "OpenAI API Key (Project)"
+        if secret.startswith("sk-svcacct-"):
+            return "OpenAI API Key (Service Account)"
+        if secret.startswith("sk-ant-"):
+            return "Anthropic API Key (Claude)"
+        if secret.startswith("sk-"):
+            return "OpenAI / Compatible API Key"
+        if secret.startswith("AIza"):
+            return "Google AI API Key (Gemini)"
+        if secret.startswith("hf_"):
+            return "Hugging Face Access Token"
+        if secret.startswith("gsk_"):
+            return "Groq API Key"
+        if secret.startswith("xai-"):
+            return "xAI API Key"
+
+        context = f"{pattern} {secret}".lower()
+        if "azure_openai" in context:
+            return "Azure OpenAI 相关密钥"
+        if "openai" in context:
+            return "OpenAI 相关密钥"
+        if "anthropic" in context or "claude" in context:
+            return "Anthropic 相关密钥"
+        if "gemini" in context or "google_api_key" in context:
+            return "Google AI 相关密钥"
+        if "deepseek" in context:
+            return "DeepSeek 相关密钥"
+        if "openrouter" in context:
+            return "OpenRouter 相关密钥"
+        if "groq" in context:
+            return "Groq 相关密钥"
+        if "xai" in context:
+            return "xAI 相关密钥"
+        if "huggingface" in context or "hf_token" in context:
+            return "Hugging Face 相关密钥"
+        if "cohere" in context:
+            return "Cohere 相关密钥"
+        if "api_key" in context or "apikey" in context:
+            return "通用 API Key"
+        return "未知类型密钥"
+
     def filter_high_confidence(self, findings: List[Dict]) -> List[Dict]:
         """
-        过滤出高置信度的发现
-        
-        Args:
-            findings: 检测结果列表
-            
-        Returns:
-            高置信度的结果
+        过滤出高/中置信度的发现
         """
-        return [f for f in findings if f['confidence'] in ['high', 'medium']]
-    
+        return [f for f in findings if f.get("confidence") in ("high", "medium")]
+
     def deduplicate_findings(self, findings: List[Dict]) -> List[Dict]:
         """
-        去除重复的发现
-        
-        Args:
-            findings: 检测结果列表
-            
-        Returns:
-            去重后的结果
+        按 (file_path, secret) 去除重复发现，冲突时保留置信度更高的条目
         """
-        seen = set()
-        unique_findings = []
-        
+        best_by_key: Dict[Tuple[str, str], Dict] = {}
+        order: List[Tuple[str, str]] = []
+
         for finding in findings:
-            # 使用secret和file_path作为唯一标识
-            key = (finding['secret'], finding['file_path'])
-            if key not in seen:
-                seen.add(key)
-                unique_findings.append(finding)
-        
-        return unique_findings
+            key = (finding.get("file_path", ""), finding.get("secret", ""))
+            existing = best_by_key.get(key)
+            if existing is None:
+                best_by_key[key] = finding
+                order.append(key)
+            else:
+                new_rank = _CONFIDENCE_RANK.get(finding.get("confidence", "low"), 0)
+                old_rank = _CONFIDENCE_RANK.get(existing.get("confidence", "low"), 0)
+                if new_rank > old_rank:
+                    best_by_key[key] = finding
+
+        return [best_by_key[k] for k in order]
