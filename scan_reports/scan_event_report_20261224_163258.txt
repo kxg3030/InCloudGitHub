@@ -1,0 +1,12 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-24 15:42:49 - 2026-12-24 16:32:58 (耗时 50分9秒)
+扫描类型: events:public
+命中数: 1 | 涉及仓库: 1
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-23T09:15:33Z
+仓库地址: https://github.com/Freegle/Iznik
+文件路径: docs/superpowers/plans/2026-05-04-C-post-review-service.md:949
+匹配规则: Google AI Studio / Gemini API Key 赋值
+代码片段: const GEMINI_API_KEY = process.env.GEMINI_API_KEY ?? ''
