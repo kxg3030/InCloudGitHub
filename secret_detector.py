@@ -33,13 +33,19 @@ _SECRET_PLACEHOLDER_PATTERNS = [
     ),
 ]
 
-# 明确指向特定 AI 厂商的规则关键词
+# 明确指向特定 AI 厂商或云平台 AI 服务的规则关键词
 _VENDOR_PATTERN_MARKERS = (
     "OPENAI",
     "ANTHROPIC",
     "CLAUDE",
     "GEMINI",
     "GOOGLE_API_KEY",
+    "GOOGLEAPIKEY",
+    "VERTEX",
+    "GOOGLE_CLOUD_API_KEY",
+    "BEDROCK",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWSSECRETACCESSKEY",
     "DEEPSEEK",
     "OPENROUTER",
     "GROQ",
@@ -48,6 +54,18 @@ _VENDOR_PATTERN_MARKERS = (
     "HF_TOKEN",
     "COHERE",
     "AZURE_OPENAI",
+    "AZUREOPENAI",
+    "AZURE_ANTHROPIC",
+    "AZUREANTHROPIC",
+    "AZURE_CLAUDE",
+    "AZURECLAUDE",
+    "ANTHROPIC_FOUNDRY",
+    "ANTHROPICFOUNDRY",
+    "AZURE_AI_",
+    "AZUREAIFOUNDRY",
+    "AZURE_INFERENCE",
+    "AZURE_API_KEY",
+    "AZUREAPIKEY",
     "AI_API_KEY",
     "CHAT_API_KEY",
 )
@@ -161,11 +179,21 @@ class SecretDetector:
 
     @staticmethod
     def _has_strong_prefix(secret: str) -> bool:
+        if secret.startswith("sk-or-v1-") and len(secret) >= 70:
+            return True
         if secret.startswith(("sk-proj-", "sk-ant-", "sk-svcacct-")) and len(secret) >= 40:
             return True
         if secret.startswith("sk-") and len(secret) >= 35:
             return True
         if secret.startswith("AIza") and len(secret) == 39:
+            return True
+        if secret.startswith("AQ.") and len(secret) >= 38:
+            return True
+        if secret.startswith("-----BEGIN ") and "PRIVATE KEY-----" in secret and len(secret) >= 80:
+            return True
+        if secret.startswith("ABSK") and len(secret) >= 44:
+            return True
+        if secret.startswith(("AKIA", "ASIA")) and len(secret) == 20:
             return True
         if secret.startswith("hf_") and len(secret) >= 30:
             return True
@@ -180,18 +208,41 @@ class SecretDetector:
         if not secret:
             return True
 
+        is_pem_private_key = secret.startswith("-----BEGIN ") and "PRIVATE KEY-----" in secret
+
         # 字符多样性过低（例如 sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa）视为占位符
         body = secret
-        for prefix in ("sk-proj-", "sk-ant-", "sk-svcacct-", "sk-", "AIza", "hf_", "gsk_", "xai-"):
-            if body.startswith(prefix):
-                body = body[len(prefix):]
-                break
+        if is_pem_private_key:
+            # 只检查 PEM 头尾之间的私钥体，避免 -----BEGIN/END----- 触发占位符误杀
+            _, _, body = secret.partition("PRIVATE KEY-----")
+            body, _, _ = body.partition("-----END")
+            body = body.replace("\\n", "")
+        else:
+            for prefix in (
+                "sk-or-v1-",
+                "sk-proj-",
+                "sk-ant-",
+                "sk-svcacct-",
+                "sk-",
+                "AIza",
+                "AQ.",
+                "ABSK",
+                "AKIA",
+                "ASIA",
+                "hf_",
+                "gsk_",
+                "xai-",
+            ):
+                if body.startswith(prefix):
+                    body = body[len(prefix):]
+                    break
         if len(set(body)) <= 4:
             return True
 
-        # 检查密钥自身的占位符模式
+        # 检查密钥自身的占位符模式（PEM 私钥跳过头部，仅检查正文）
+        check_target = body if is_pem_private_key else secret
         for placeholder_re in _SECRET_PLACEHOLDER_PATTERNS:
-            if placeholder_re.search(secret):
+            if placeholder_re.search(check_target):
                 return True
 
         # 检查代码行中的词边界示例词
@@ -232,6 +283,8 @@ class SecretDetector:
         """
         识别密钥类型（供报告与事件归档统一复用）
         """
+        if secret.startswith("sk-or-v1-"):
+            return "OpenRouter API Key"
         if secret.startswith("sk-proj-"):
             return "OpenAI API Key (Project)"
         if secret.startswith("sk-svcacct-"):
@@ -241,7 +294,15 @@ class SecretDetector:
         if secret.startswith("sk-"):
             return "OpenAI / Compatible API Key"
         if secret.startswith("AIza"):
-            return "Google AI API Key (Gemini)"
+            return "Google AI Studio / Gemini API Key"
+        if secret.startswith("AQ."):
+            return "Google Vertex AI API Key (Express)"
+        if secret.startswith("-----BEGIN ") and "PRIVATE KEY-----" in secret:
+            return "GCP Service Account Private Key (Vertex AI)"
+        if secret.startswith("ABSK"):
+            return "AWS Bedrock API Key"
+        if secret.startswith(("AKIA", "ASIA")):
+            return "AWS Access Key ID (Bedrock / IAM)"
         if secret.startswith("hf_"):
             return "Hugging Face Access Token"
         if secret.startswith("gsk_"):
@@ -250,18 +311,43 @@ class SecretDetector:
             return "xAI API Key"
 
         context = f"{pattern} {secret}".lower()
-        if "azure_openai" in context:
-            return "Azure OpenAI 相关密钥"
+        if any(
+            k in context
+            for k in (
+                "azure_anthropic",
+                "azureanthropic",
+                "azure_claude",
+                "azureclaude",
+                "anthropic_foundry",
+                "anthropicfoundry",
+                "azure_ai_foundry",
+                "azureaifoundry",
+                "azure_ai_api_key",
+                "azure_inference",
+            )
+        ):
+            return "Azure Claude / AI Foundry 密钥"
+        if any(
+            k in context
+            for k in ("azure_openai", "azureopenai", "azure_api_key", "azureapikey")
+        ):
+            return "Azure OpenAI (GPT) 密钥"
+        if "bedrock" in context:
+            return "AWS Bedrock 相关密钥"
+        if "aws_secret_access_key" in context or "awssecretaccesskey" in context:
+            return "AWS Secret Access Key (Bedrock / IAM)"
+        if "vertex" in context or "google_cloud_api_key" in context:
+            return "Google Vertex AI 相关密钥"
+        if "openrouter" in context:
+            return "OpenRouter 相关密钥"
         if "openai" in context:
             return "OpenAI 相关密钥"
         if "anthropic" in context or "claude" in context:
             return "Anthropic 相关密钥"
-        if "gemini" in context or "google_api_key" in context:
-            return "Google AI 相关密钥"
+        if "gemini" in context or "google_api_key" in context or "googleapikey" in context:
+            return "Google AI Studio / Gemini 相关密钥"
         if "deepseek" in context:
             return "DeepSeek 相关密钥"
-        if "openrouter" in context:
-            return "OpenRouter 相关密钥"
         if "groq" in context:
             return "Groq 相关密钥"
         if "xai" in context:

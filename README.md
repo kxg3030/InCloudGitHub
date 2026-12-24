@@ -61,13 +61,25 @@ python scan_github.py --events --event-scope repo --event-target owner/repo --on
 python scan_github.py --events --once --mask-secrets
 ```
 
-### 3. 全仓扫描
+### 3. 全仓扫描 & 本地安全浅克隆扫描
 
 ```bash
-python scan_github.py --auto --max-repos 50
+# REST API 全仓扫描
+python scan_github.py --auto --max-repos 120
 python scan_github.py --user username
 python scan_github.py --org organization_name
 python scan_github.py --repo owner/repo_name --output-dir ./custom_reports
+
+# 本地安全浅克隆扫描（只读、禁 hooks/子模块、防符号链接穿越、60s 超时、扫完即删）
+# 1) 直接扫描指定公开仓库 URL（无需 GitHub Token）
+python scan_github.py --clone-url https://github.com/owner/repo.git
+python scan_github.py --clone-urls-file repos.txt --clone-timeout 60
+
+# 2) 单仓浅克隆（无需 GitHub Token）
+python scan_github.py --repo owner/repo_name --shallow-clone
+
+# 3) 配合 --auto / --user / --org 使用浅克隆加速（失败自动降级 API，可加 --no-api-fallback 仅跳过）
+python scan_github.py --auto --max-repos 120 --shallow-clone
 ```
 
 ---

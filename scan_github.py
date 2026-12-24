@@ -14,6 +14,7 @@ from config import (
     EVENT_POLL_INTERVAL_SECONDS,
     GITHUB_TOKEN,
     MASK_SECRETS,
+    SHALLOW_CLONE_TIMEOUT_SECONDS,
 )
 from console_logger import log_err, log_info, log_warn
 from event_archiver import EventArchiver
@@ -49,7 +50,13 @@ def build_parser() -> argparse.ArgumentParser:
   python scan_github.py --repo owner/repo_name
   python scan_github.py --auto --max-repos 50
 
-  # 对接 GitHub Events API 持续采集新推送消息并按日归档汇总
+  # 本地安全浅克隆扫描（只读、禁 hooks/子模块、扫完即删；单仓或 --clone-url 无需 Token）
+  python scan_github.py --clone-url https://github.com/owner/repo.git
+  python scan_github.py --clone-urls-file repos.txt --clone-timeout 60
+  python scan_github.py --repo owner/repo --shallow-clone
+  python scan_github.py --auto --max-repos 120 --shallow-clone
+
+  # 对接 GitHub Events API 持续采集新推送消息并归档
   python scan_github.py --events --once
   python scan_github.py --events --continuous
   python scan_github.py --events --duration-minutes 8 --max-events 120
@@ -73,6 +80,34 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-skip-scanned",
         action="store_true",
         help="不跳过已扫描的仓库，强制重新扫描",
+    )
+    repo_group.add_argument(
+        "--shallow-clone",
+        action="store_true",
+        help="启用本地安全浅克隆模式读取仓库文件（只读、禁 hooks/子模块、扫完即删）",
+    )
+    repo_group.add_argument(
+        "--clone-url",
+        action="append",
+        default=[],
+        help="直接浅克隆指定公开仓库 URL（可重复多次传参，无需 GitHub Token）",
+    )
+    repo_group.add_argument(
+        "--clone-urls-file",
+        type=str,
+        default=None,
+        help="从文本文件读取待浅克隆仓库 URL 列表（每行一个，支持 # 注释，无需 Token）",
+    )
+    repo_group.add_argument(
+        "--clone-timeout",
+        type=int,
+        default=SHALLOW_CLONE_TIMEOUT_SECONDS,
+        help=f"单仓浅克隆超时秒数（默认: {SHALLOW_CLONE_TIMEOUT_SECONDS}）",
+    )
+    repo_group.add_argument(
+        "--no-api-fallback",
+        action="store_true",
+        help="浅克隆失败或超时时直接跳过，不自动回退到 GitHub REST API",
     )
 
     # ===== GitHub Events API 持续采集模式 =====
@@ -176,13 +211,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if not any([args.user, args.org, args.repo, args.auto, args.events]):
+    has_clone_urls = bool(args.clone_url or args.clone_urls_file)
+    if not any([args.user, args.org, args.repo, args.auto, args.events, has_clone_urls]):
         parser.print_help()
-        log_err("请至少指定一个模式 (--user, --org, --repo, --auto 或 --events)")
+        log_err("请至少指定一个模式 (--user, --org, --repo, --auto, --clone-url 或 --events)")
         return 1
 
     token = args.token or os.getenv("GITHUB_TOKEN") or GITHUB_TOKEN
-    if not validate_github_token(token):
+    # 纯本地浅克隆指定 URL 或 --repo --shallow-clone 无需 GitHub Token
+    needs_token = not (has_clone_urls or (args.repo and args.shallow_clone))
+    if needs_token and not validate_github_token(token):
         return 1
 
     if args.events:
@@ -229,21 +267,41 @@ def main(argv: Optional[List[str]] = None) -> int:
             traceback.print_exc()
             return 1
 
-    # 全仓扫描模式
+    # 全仓扫描 / 本地浅克隆模式
     if args.output_dir:
         os.environ["OUTPUT_DIR"] = args.output_dir
 
     try:
         skip_scanned = not args.no_skip_scanned
+        clone_urls: List[str] = list(args.clone_url or [])
+        if args.clone_urls_file:
+            if not os.path.isfile(args.clone_urls_file):
+                log_err(f"仓库地址列表文件不存在: {args.clone_urls_file}")
+                return 1
+            with open(args.clone_urls_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith("#"):
+                        clone_urls.append(stripped)
+            if not clone_urls:
+                log_err(f"仓库地址列表文件为空: {args.clone_urls_file}")
+                return 1
+
+        use_shallow = bool(args.shallow_clone or clone_urls)
         scanner = CloudScanner(
-            token,
+            token if needs_token or (token and not args.no_api_fallback) else "",
             skip_scanned=skip_scanned,
             output_dir=args.output_dir,
             mask_secrets=args.mask_secrets,
             summary_json_path=args.summary_json,
+            use_shallow_clone=use_shallow,
+            clone_timeout_seconds=args.clone_timeout,
+            fallback_to_api=not args.no_api_fallback,
         )
 
-        if args.user:
+        if clone_urls:
+            report_path = scanner.scan_clone_urls(clone_urls)
+        elif args.user:
             report_path = scanner.scan_user(args.user)
         elif args.org:
             report_path = scanner.scan_organization(args.org)

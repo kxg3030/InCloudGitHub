@@ -52,6 +52,7 @@ class TestConsoleLogger(unittest.TestCase):
             "scan_history.py",
             "scanner.py",
             "secret_detector.py",
+            "shallow_clone_scanner.py",
         ]
         for filename in py_files:
             content = Path(filename).read_text(encoding="utf-8")

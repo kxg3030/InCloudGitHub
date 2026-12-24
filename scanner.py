@@ -4,11 +4,13 @@
 import time
 from datetime import datetime
 from typing import Dict, List, Optional
+from config import SHALLOW_CLONE_TIMEOUT_SECONDS
 from console_logger import log_done, log_err, log_hit, log_info, log_ok, log_scan, log_skip, log_warn
 from github_scanner import GitHubScanner
 from report_generator import ReportGenerator
 from scan_history import ScanHistory
 from secret_detector import SecretDetector
+from shallow_clone_scanner import ShallowCloneError, ShallowCloneScanner, normalize_and_validate_clone_url
 
 
 class CloudScanner:
@@ -16,26 +18,48 @@ class CloudScanner:
 
     def __init__(
         self,
-        github_token: str,
+        github_token: str = "",
         skip_scanned: bool = True,
         timeout_minutes: int = 50,
         output_dir: Optional[str] = None,
         mask_secrets: Optional[bool] = None,
         summary_json_path: Optional[str] = None,
+        use_shallow_clone: bool = False,
+        clone_timeout_seconds: int = SHALLOW_CLONE_TIMEOUT_SECONDS,
+        fallback_to_api: bool = True,
+        allow_local_file_clone: bool = False,
     ):
         """
         初始化扫描器
 
         Args:
-            github_token: GitHub Personal Access Token
+            github_token: GitHub Personal Access Token（纯浅克隆模式扫描指定 URL/单仓时可为空）
             skip_scanned: 是否跳过已扫描的仓库 (默认: True)
             timeout_minutes: 扫描超时时间（分钟），默认 50 分钟
             output_dir: 报告输出目录
             mask_secrets: 是否对密钥和代码行做掩码脱敏
             summary_json_path: 可选的运行摘要 JSON 输出路径（供 Actions 精确解析）
+            use_shallow_clone: 是否使用本地安全浅克隆方式读取仓库文件
+            clone_timeout_seconds: 单仓浅克隆超时时间（秒），默认 60 秒
+            fallback_to_api: 浅克隆失败或超时时，若可用是否自动回退到 REST API 扫描
+            allow_local_file_clone: 仅限测试用，允许克隆本地路径仓库
         """
-        self.github_scanner = GitHubScanner(github_token)
+        self.use_shallow_clone = use_shallow_clone
+        self.fallback_to_api = fallback_to_api
+        self.github_scanner: Optional[GitHubScanner] = None
+        if github_token:
+            try:
+                self.github_scanner = GitHubScanner(github_token)
+            except ImportError:
+                if not use_shallow_clone:
+                    raise
+                log_warn("未安装 PyGithub，浅克隆模式将禁用 API 自动回退")
         self.secret_detector = SecretDetector()
+        self.shallow_clone_scanner = ShallowCloneScanner(
+            detector=self.secret_detector,
+            clone_timeout_seconds=clone_timeout_seconds,
+            allow_local_file=allow_local_file_clone,
+        )
         self.report_generator = ReportGenerator(
             output_dir=output_dir,
             mask_secrets=mask_secrets,
@@ -183,6 +207,55 @@ class CloudScanner:
         findings = self._scan_repository(repo_info, scan_type=f"single:{repo_full_name}")
         return self._finalize_report(findings, scan_start_time, scan_type=f"single:{repo_full_name}")
 
+    def scan_clone_urls(self, urls: List[str]) -> str:
+        """
+        本地浅克隆扫描指定的一个或多个仓库 URL（无需 GitHub Token）。
+        单仓失败或超时自动跳过，不中断整体批次；结果保存至 scan_reports/scan_resp_report_*.txt。
+        """
+        log_info(f"开始本地浅克隆扫描（共 {len(urls)} 个目标地址）")
+        scan_start_time = datetime.now()
+        self.scan_start_time = time.time()
+
+        repos: List[Dict] = []
+        for raw_url in urls:
+            try:
+                full_name, repo_url, clone_url = normalize_and_validate_clone_url(
+                    raw_url,
+                    allow_local_file=self.shallow_clone_scanner.allow_local_file,
+                )
+            except ShallowCloneError as exc:
+                log_warn(f"忽略非法仓库地址: {exc}")
+                continue
+            repos.append(
+                {
+                    "full_name": full_name,
+                    "url": repo_url,
+                    "clone_url": clone_url,
+                }
+            )
+
+        repos_to_scan, skipped_count = self._filter_scanned_repos(repos)
+        if skipped_count > 0:
+            log_skip(f"跳过 {skipped_count} 个已扫描的仓库")
+        log_info(f"待浅克隆扫描 {len(repos_to_scan)} 个仓库")
+
+        all_findings: List[Dict] = []
+        total = len(repos_to_scan)
+        width = len(str(max(total, 1)))
+        prev_shallow_flag = self.use_shallow_clone
+        self.use_shallow_clone = True
+        try:
+            for idx, repo in enumerate(repos_to_scan, 1):
+                if self._check_timeout(idx - 1, total):
+                    break
+                log_scan(f"[{idx:>{width}}/{total}] {repo['full_name']} (shallow-clone)")
+                findings = self._scan_repository(repo, scan_type="shallow-clone")
+                all_findings.extend(findings)
+        finally:
+            self.use_shallow_clone = prev_shallow_flag
+
+        return self._finalize_report(all_findings, scan_start_time, scan_type="shallow-clone")
+
     def _filter_scanned_repos(self, repos: List[Dict]) -> tuple:
         if not self.skip_scanned:
             return repos, 0
@@ -198,9 +271,41 @@ class CloudScanner:
         return repos_to_scan, skipped_count
 
     def _scan_repository(self, repo: Dict, scan_type: str = "unknown") -> List[Dict]:
-        findings: List[Dict] = []
-        scan_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         repo_name = repo.get("full_name", "unknown")
+
+        if self.use_shallow_clone:
+            clone_url = repo.get("clone_url") or f"https://github.com/{repo_name}.git"
+            findings, status = self.shallow_clone_scanner.scan_repo(
+                raw_url=clone_url,
+                repo_full_name=repo_name,
+                repo_url=repo.get("url", f"https://github.com/{repo_name}"),
+            )
+            if status == "ok":
+                if findings:
+                    log_hit(f"  -> 发现 {len(findings)} 个潜在问题")
+                else:
+                    log_ok("  -> 未发现明显问题")
+                self.scan_history.mark_as_scanned(repo_name, len(findings), f"{scan_type}:shallow")
+                return findings
+
+            # 浅克隆失败/超时：若允许回退且配置了 GitHub API 客户端，自动降级为 REST API 扫描
+            if (
+                self.fallback_to_api
+                and self.github_scanner is not None
+                and status in ("clone_failed", "clone_timeout", "git_not_found")
+            ):
+                log_warn(f"  -> 浅克隆失败 ({status})，自动降级为 GitHub API 扫描")
+            else:
+                log_skip(f"  -> 跳过仓库 ({status})")
+                self.scan_history.mark_as_scanned(repo_name, 0, f"{scan_type}:{status}")
+                return []
+
+        if self.github_scanner is None:
+            log_skip("  -> 未配置 GitHub Token，无法执行 API 扫描")
+            return []
+
+        findings = []
+        scan_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         try:
             files = self.github_scanner.get_repo_files(repo["full_name"])

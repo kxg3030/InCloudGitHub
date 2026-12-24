@@ -30,6 +30,7 @@ MASK_SECRETS = _parse_bool_env("MASK_SECRETS", False)
 # 文件大小与 Diff 安全上限（避免大文件/大补丁导致内存膨胀）
 MAX_FILE_SIZE_BYTES = int(os.getenv("MAX_FILE_SIZE_BYTES", 1024 * 1024))
 MAX_PATCH_CHARS = int(os.getenv("MAX_PATCH_CHARS", 512 * 1024))
+SHALLOW_CLONE_TIMEOUT_SECONDS = int(os.getenv("SHALLOW_CLONE_TIMEOUT_SECONDS", 60))
 
 # GitHub Events API 采集配置
 GITHUB_API_BASE_URL = os.getenv("GITHUB_API_BASE_URL", "https://api.github.com")
@@ -43,17 +44,29 @@ EVENT_CURSOR_MAX_FINDING_IDS = int(os.getenv("EVENT_CURSOR_MAX_FINDING_IDS", 100
 EVENT_PER_PAGE = int(os.getenv("EVENT_PER_PAGE", 100))
 
 # AI 相关的敏感信息模式（越具体的前缀越靠前，环境变量赋值使用捕获组提取纯密钥值）
+# 全面覆盖：Anthropic、OpenAI、AWS Bedrock Claude、OpenRouter、
+# Google AI Studio / Gemini API、Vertex AI Gemini、Azure Claude、Azure GPT 等
 SENSITIVE_PATTERNS = [
-    # ===== 强格式前缀密钥 =====
+    # ===== 强格式前缀密钥（特定前缀必须排在通用 sk- 之前） =====
     # OpenAI Project / Service Account API Key
     r"sk-proj-[a-zA-Z0-9_-]{32,}",
     r"sk-svcacct-[a-zA-Z0-9_-]{32,}",
     # Anthropic Claude API Key
     r"sk-ant-[a-zA-Z0-9_-]{32,}",
+    # OpenRouter API Key
+    r"sk-or-v1-[0-9a-fA-F]{64}",
     # OpenAI 及兼容格式密钥
     r"sk-[a-zA-Z0-9_-]{32,}",
-    # Google AI (Gemini) API Key
+    # Google AI Studio / Gemini API Key
     r"AIza[0-9A-Za-z_-]{35}",
+    # Google Vertex AI Express Mode API Key
+    r"\bAQ\.[A-Za-z0-9_-]{35,}\b",
+    # GCP Service Account JSON 私钥（Vertex AI 认证）
+    r'"private_key"[\s]*:[\s]*"(-----BEGIN (?:RSA )?PRIVATE KEY-----\\n[A-Za-z0-9+/=\\n]{60,}(?:-----END (?:RSA )?PRIVATE KEY-----(?:\\n)?)?)"',
+    # AWS Bedrock API Key (Bearer Token)
+    r"\bABSK[A-Za-z0-9+/=_-]{40,}",
+    # AWS IAM Access Key ID (Bedrock SigV4 认证)
+    r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
     # Hugging Face Access Token
     r"hf_[a-zA-Z0-9]{30,}",
     # Groq API Key
@@ -61,69 +74,122 @@ SENSITIVE_PATTERNS = [
     # xAI (Grok) API Key
     r"xai-[a-zA-Z0-9_-]{32,}",
 
-    # ===== 常见环境变量名模式 (snake_case) =====
+    # ===== 常见环境变量名模式 (snake_case，使用 \b 防止被更短的子串变量名抢先匹配) =====
+    # Azure Claude / Azure AI Foundry
+    r'\bAZURE_ANTHROPIC_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bAZURE_CLAUDE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bANTHROPIC_FOUNDRY_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bAZURE_AI_FOUNDRY_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bAZURE_AI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bAZURE_INFERENCE_CREDENTIAL[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+
+    # Azure GPT (Azure OpenAI)
+    r'\bAZURE_OPENAI_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bAZURE_OPENAI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bazure_openai_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bAZURE_OPENAI_TOKEN[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bAZURE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+
     # OpenAI
-    r'OPENAI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'openai_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'OPENAI_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bOPENAI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bopenai_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bOPENAI_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
 
     # Anthropic / Claude
-    r'ANTHROPIC_AUTH_TOKEN[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'ANTHROPIC_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'anthropic_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'CLAUDE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'claude_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bANTHROPIC_AUTH_TOKEN[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bANTHROPIC_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\banthropic_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bCLAUDE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bclaude_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
 
-    # Google AI / Gemini
-    r'GOOGLE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'GEMINI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    # AWS Bedrock Claude & AWS IAM Secret
+    r'\bAWS_BEARER_TOKEN_BEDROCK[\s]*=[\s]*["\']?([A-Za-z0-9+/=_-]{20,})["\']?',
+    r'\bBEDROCK_API_KEY[\s]*=[\s]*["\']?([A-Za-z0-9+/=_-]{20,})["\']?',
+    r'\bAWS_SECRET_ACCESS_KEY[\s]*[:=][\s]*["\']?([A-Za-z0-9/+=]{40})["\']?',
+    r'\baws_secret_access_key[\s]*[:=][\s]*["\']?([A-Za-z0-9/+=]{40})["\']?',
 
-    # DeepSeek / OpenRouter / Groq / xAI
-    r'DEEPSEEK_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'OPENROUTER_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'GROQ_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'XAI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    # OpenRouter
+    r'\bOPENROUTER_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bopenrouter_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
 
-    # Hugging Face / Cohere / Azure OpenAI
-    r'HUGGINGFACE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'HF_TOKEN[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'COHERE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'AZURE_OPENAI_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'AZURE_OPENAI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    # Google AI Studio / Gemini API
+    r'\bGOOGLE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
+    r'\bgoogle_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
+    r'\bGEMINI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
+    r'\bgemini_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
+
+    # Google Vertex AI Gemini
+    r'\bVERTEX_AI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
+    r'\bVERTEX_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
+    r'\bGOOGLE_CLOUD_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9._-]{20,})["\']?',
+
+    # DeepSeek / Groq / xAI / Hugging Face / Cohere
+    r'\bDEEPSEEK_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bGROQ_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bXAI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bHUGGINGFACE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bHF_TOKEN[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bCOHERE_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
 
     # AI / Chat / 通用 API Key
-    r'AI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'ai_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'CHAT_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'chat_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
-    r'api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bAI_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bai_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bCHAT_API_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bchat_api_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bAPI_KEY[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
+    r'\bapi_key[\s]*=[\s]*["\']?([a-zA-Z0-9_-]{20,})["\']?',
 
     # ===== camelCase 和 PascalCase 模式 =====
-    r'openaiApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
-    r'OpenaiApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
-    r'openAIKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
-    r'anthropicApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
-    r'AnthropicApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
-    r'chatApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
-    r'ChatApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
-    r'apiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
-    r'ApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bazureAnthropicApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bazureClaudeApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\banthropicFoundryApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bazureAiFoundryApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bazureOpenAIApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bazureOpenaiApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bazureApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bopenaiApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bOpenaiApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bopenAIKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\banthropicApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bAnthropicApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bopenrouterApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bOpenRouterApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bgeminiApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9._-]{20,})["\']',
+    r'\bGeminiApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9._-]{20,})["\']',
+    r'\bgoogleApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9._-]{20,})["\']',
+    r'\bvertexApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9._-]{20,})["\']',
+    r'\bvertexAiApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9._-]{20,})["\']',
+    r'\bbedrockApiKey[\s]*[:=][\s]*["\']([A-Za-z0-9+/=_-]{20,})["\']',
+    r'\bawsSecretAccessKey[\s]*[:=][\s]*["\']([A-Za-z0-9/+=]{40})["\']',
+    r'\bchatApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bChatApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bapiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
+    r'\bApiKey[\s]*[:=][\s]*["\']([a-zA-Z0-9_-]{20,})["\']',
 ]
 
-# GitHub 搜索关键词
+# GitHub 搜索关键词（高精准前缀与主流云厂商环境变量优先）
 AI_SEARCH_KEYWORDS = [
+    "sk-ant-",
+    "sk-proj-",
+    "sk-or-v1-",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AZURE_OPENAI_API_KEY",
+    "AZURE_ANTHROPIC_API_KEY",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "GEMINI_API_KEY",
+    "VERTEX_AI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "AIzaSy",
+    "AI_API_KEY",
+    "chat_api_key",
+    "chatApiKey",
     "openai api",
     "anthropic claude",
     "gpt api",
-    "AI_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "chat_api_key",
     "apiKey",
-    "sk-ant-",
-    "sk-proj-",
-    "OPENAI_API_KEY",
-    "chatApiKey",
 ]
 
 # 要排除的文件扩展名

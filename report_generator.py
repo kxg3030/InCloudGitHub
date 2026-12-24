@@ -193,6 +193,8 @@ class ReportGenerator:
         """将正则表达式模式转换为简洁易读的纯文本规则说明（无图标）。"""
         if not pattern:
             return "未知规则"
+        if "sk-or-v1-" in pattern:
+            return "OpenRouter API Key (sk-or-v1-...)"
         if "sk-proj-" in pattern:
             return "OpenAI Project API Key (sk-proj-...)"
         if "sk-svcacct-" in pattern:
@@ -202,27 +204,63 @@ class ReportGenerator:
         if pattern.startswith("sk-"):
             return "OpenAI / Compatible API Key (sk-...)"
         if "AIza" in pattern:
-            return "Google AI/Gemini API Key (AIza...)"
+            return "Google AI Studio / Gemini API Key (AIza...)"
+        if r"AQ\." in pattern:
+            return "Google Vertex AI Express API Key (AQ....)"
+        if "PRIVATE KEY" in pattern:
+            return "GCP Service Account Private Key (Vertex AI)"
+        if "ABSK" in pattern:
+            return "AWS Bedrock API Key (ABSK...)"
+        if "AKIA|ASIA" in pattern:
+            return "AWS Access Key ID (AKIA/ASIA...)"
         if pattern.startswith("hf_"):
             return "Hugging Face Token (hf_...)"
         if pattern.startswith("gsk_"):
             return "Groq API Key (gsk_...)"
         if pattern.startswith("xai-"):
             return "xAI API Key (xai-...)"
-        if "AZURE_OPENAI" in pattern:
-            return "Azure OpenAI 环境变量赋值"
-        if "OPENAI_API_KEY" in pattern or "OPENAI_KEY" in pattern:
+        if "AWS_BEARER_TOKEN_BEDROCK" in pattern or "BEDROCK_API_KEY" in pattern or "bedrockApiKey" in pattern:
+            return "AWS Bedrock API Key 赋值"
+        if "AWS_SECRET_ACCESS_KEY" in pattern or "aws_secret_access_key" in pattern or "awsSecretAccessKey" in pattern:
+            return "AWS Secret Access Key 赋值 (Bedrock / IAM)"
+        if (
+            "AZURE_ANTHROPIC" in pattern
+            or "AZURE_CLAUDE" in pattern
+            or "ANTHROPIC_FOUNDRY" in pattern
+            or "AZURE_AI_FOUNDRY" in pattern
+            or "AZURE_AI_API_KEY" in pattern
+            or "AZURE_INFERENCE" in pattern
+            or "azureAnthropicApiKey" in pattern
+            or "azureClaudeApiKey" in pattern
+            or "anthropicFoundryApiKey" in pattern
+            or "azureAiFoundryApiKey" in pattern
+        ):
+            return "Azure Claude / AI Foundry 密钥赋值"
+        if (
+            "AZURE_OPENAI" in pattern
+            or "azure_openai" in pattern
+            or "AZURE_API_KEY" in pattern
+            or "azureOpenAIApiKey" in pattern
+            or "azureOpenaiApiKey" in pattern
+            or "azureApiKey" in pattern
+        ):
+            return "Azure OpenAI (GPT) 密钥赋值"
+        if "VERTEX_" in pattern or "GOOGLE_CLOUD_API_KEY" in pattern or "vertexApiKey" in pattern or "vertexAiApiKey" in pattern:
+            return "Google Vertex AI 密钥赋值"
+        if "OPENROUTER_API_KEY" in pattern or "openrouter_api_key" in pattern or "openrouterApiKey" in pattern or "OpenRouterApiKey" in pattern:
+            return "OpenRouter API Key 赋值"
+        if "OPENAI_API_KEY" in pattern or "openai_api_key" in pattern or "OPENAI_KEY" in pattern:
             return "OPENAI_API_KEY 环境变量赋值"
         if "ANTHROPIC_AUTH_TOKEN" in pattern:
             return "ANTHROPIC_AUTH_TOKEN 环境变量赋值"
-        if "ANTHROPIC_API_KEY" in pattern:
+        if "ANTHROPIC_API_KEY" in pattern or "anthropic_api_key" in pattern:
             return "ANTHROPIC_API_KEY 环境变量赋值"
-        if "CLAUDE_API_KEY" in pattern:
+        if "CLAUDE_API_KEY" in pattern or "claude_api_key" in pattern:
             return "CLAUDE_API_KEY 环境变量赋值"
-        if "GEMINI_API_KEY" in pattern:
-            return "GEMINI_API_KEY 环境变量赋值"
-        if "GOOGLE_API_KEY" in pattern:
-            return "GOOGLE_API_KEY 环境变量赋值"
+        if "GEMINI_API_KEY" in pattern or "gemini_api_key" in pattern or "geminiApiKey" in pattern or "GeminiApiKey" in pattern:
+            return "Google AI Studio / Gemini API Key 赋值"
+        if "GOOGLE_API_KEY" in pattern or "google_api_key" in pattern or "googleApiKey" in pattern:
+            return "GOOGLE_API_KEY 赋值"
         if "DEEPSEEK_API_KEY" in pattern:
             return "DEEPSEEK_API_KEY 环境变量赋值"
         if "OPENROUTER_API_KEY" in pattern:
