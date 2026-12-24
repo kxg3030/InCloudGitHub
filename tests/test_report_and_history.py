@@ -91,6 +91,20 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
             self.assertNotIn(SYNTHETIC_KEY, content)
             self.assertIn("sk-p", content)
 
+    def test_extract_centered_snippet_keeps_secret_visible_in_minified_single_line_json(self):
+        """压缩单行 JSON 中密钥位于偏移 1200 处时，报告片段应围绕密钥居中截取而非截断前 500 字符。"""
+        prefix = '{"items":[' + ('{"k":1},' * 150)
+        suffix = ']}'
+        minified = f'{prefix}{{"apiKey":"{SYNTHETIC_KEY}"}}{suffix}'
+        centered = ReportGenerator.extract_centered_snippet(
+            minified,
+            highlight_token=SYNTHETIC_KEY,
+            max_chars=240,
+        )
+        self.assertIn(SYNTHETIC_KEY, centered)
+        self.assertTrue(centered.startswith("..."))
+        self.assertLessEqual(len(centered), 250)
+
     def test_run_summary_json_is_machine_readable(self):
         """LBA-2: write_run_summary 写出准确 JSON 供 Actions 解析。"""
         with tempfile.TemporaryDirectory() as tmpdir:

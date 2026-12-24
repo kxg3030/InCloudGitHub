@@ -374,7 +374,7 @@ class SecretDetector:
     def _has_strong_prefix(secret: str) -> bool:
         if secret.startswith("sk-or-v1-") and len(secret) >= 70:
             return True
-        if secret.startswith(("sk-proj-", "sk-ant-", "sk-svcacct-")) and len(secret) >= 40:
+        if secret.startswith(("sk-proj-", "sk-ant-", "sk-svcacct-", "sk-admin-")) and len(secret) >= 40:
             return True
         if secret.startswith("sk-") and len(secret) >= 35:
             return True
@@ -443,20 +443,59 @@ class SecretDetector:
     @staticmethod
     def _is_human_readable_phrase(body: str) -> bool:
         """
-        零依赖识别人工书写的自然语言词组型假密钥（如 my_super_secret_openai_token / local-dev-anthropic-key）：
-        不含数字、全小写或全大写、且被下划线/连字符拆分为 >=3 个纯字母词段。
+        零依赖识别人工书写的自然语言词组与 URL/CSS Slug 型假密钥：
+        例如 my_super_secret_openai_token、local-dev-anthropic-api-key、
+        hynix-to-invest-10-billion-in-ai-semiconductor-fund-5103379。
+        规则：按 _/- 切分后至少 3 段，且每一段要么是同大小写纯 ASCII 字母词、要么是纯数字，
+        其中纯字母词段 >= 3（真随机密钥几乎不可能完全由纯单词段+纯数字段构成而无字母数字混排段）。
         """
-        if not body or any(ch.isdigit() for ch in body):
-            return False
-        if not (body.islower() or body.isupper()):
+        if not body:
             return False
         segments = [seg for seg in re.split(r"[_-]+", body) if seg]
         if len(segments) < 3:
             return False
-        if not all(seg.isascii() and seg.isalpha() for seg in segments):
+
+        alpha_segments = []
+        for seg in segments:
+            if not seg.isascii():
+                return False
+            if seg.isalpha():
+                alpha_segments.append(seg)
+            elif seg.isdigit():
+                continue
+            else:
+                # 存在字母与数字混排的随机块（如 Q7mK9p、api03），放行给真实密钥
+                return False
+
+        if len(alpha_segments) < 3:
             return False
-        avg_len = sum(len(seg) for seg in segments) / len(segments)
+
+        # 全部字母段必须同为全小写或同为全大写（拦截 slug / 常量名，不误杀随机大小写混排）
+        all_lower = all(seg.islower() for seg in alpha_segments)
+        all_upper = all(seg.isupper() for seg in alpha_segments)
+        if not (all_lower or all_upper):
+            return False
+
+        avg_len = sum(len(seg) for seg in alpha_segments) / len(alpha_segments)
         return avg_len >= 2.0
+
+    @staticmethod
+    def _is_in_url_path_context(line: str, secret: str) -> bool:
+        """
+        判断命中串是否直接作为 HTTP(S) URL 路径段出现（例如 https://.../news/sk-hynix-to-invest-...）。
+        查询参数 ?api_key=sk-... 前导字符为 '=' 而非 '/'，不受此拦截。
+        """
+        if not line or not secret:
+            return False
+        idx = line.find(secret)
+        if idx <= 0:
+            return False
+        if line[idx - 1] != "/":
+            return False
+        prefix_slice = line[max(0, idx - 200) : idx]
+        # 向前查找最近的分隔符，判断是否处于 http:// 或 https:// 连续 URL 路径中
+        token = re.split(r"[\s\"'<>()\[\]{},;]", prefix_slice)[-1]
+        return bool(re.match(r"^https?://[^\s\"'<>]+/$", token, re.IGNORECASE))
 
     def _is_low_randomness_secret(
         self,
@@ -544,6 +583,7 @@ class SecretDetector:
                 "sk-proj-",
                 "sk-ant-",
                 "sk-svcacct-",
+                "sk-admin-",
                 "sk-",
                 "AIza",
                 "AQ.",
@@ -573,7 +613,20 @@ class SecretDetector:
         if self._has_sequential_fake_pattern(body):
             return True
 
-        # 双引擎随机性评估：香农熵 + 自然语言词组拦截 + 可选 BPE Token Efficiency
+        # URL 路径段误报拦截（例如 https://.../news/sk-hynix-to-invest-...）
+        if not is_pem_private_key and self._is_in_url_path_context(line, secret):
+            return True
+
+        # 通用裸 sk- 必须包含数字或大小写混排（防止纯小写/纯大写长英文连词误报）
+        if (
+            secret.startswith("sk-")
+            and not secret.startswith(("sk-or-v1-", "sk-proj-", "sk-ant-", "sk-svcacct-", "sk-admin-"))
+            and not any(ch.isdigit() for ch in body)
+            and (body.islower() or body.isupper())
+        ):
+            return True
+
+        # 双引擎随机性评估：香农熵 + 自然语言/Slug 词组拦截 + 可选 BPE Token Efficiency
         strong_prefix = self._has_strong_prefix(secret)
         if self._is_low_randomness_secret(
             body=body,
@@ -626,6 +679,8 @@ class SecretDetector:
             return "OpenAI API Key (Project)"
         if secret.startswith("sk-svcacct-"):
             return "OpenAI API Key (Service Account)"
+        if secret.startswith("sk-admin-"):
+            return "OpenAI API Key (Admin)"
         if secret.startswith("sk-ant-"):
             return "Anthropic API Key (Claude)"
         if secret.startswith("sk-"):

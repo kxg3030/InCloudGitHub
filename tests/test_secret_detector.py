@@ -286,6 +286,41 @@ class TestSecretDetector(unittest.TestCase):
         self.assertIn("r8_Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2uN8", by_secret)
         self.assertIn("pplx-Q7mK9pR2vX8nL4wZtB6yC3fH5jD1sA0eG2uN8", by_secret)
 
+    def test_filters_sk_url_slugs_word_suffixes_and_kebab_phrases_while_keeping_real_sk_keys(self):
+        """复现 scan_event_report_20261224_071123.txt 误报：拦截 URL slug、英文词尾 risk-/task- 与 AWS 示例，同时保留真实 sk- 密钥。"""
+        false_positives = "\n".join([
+            '{"url":"https://www.investing.com/news/stock-market-news/sk-hynix-to-invest-10-billion-in-ai-semiconductor-fund-5103379"}',
+            '{"url":"https://www.investing.com/news/stock-market-news/sk-hynix-says-it-will-invest-10-billion-in-ai-semiconductors-5103252"}',
+            'slug = "sk-hynix-to-invest-10-billion-in-ai-semiconductor-fund-5103379"',
+            'slug2 = "sk-proj-hynix-to-invest-10-billion-in-ai-semiconductor-5103379"',
+            'cls = "risk-adjusted-portfolio-performance-metrics-2026"',
+            'job = "task-scheduler-worker-queue-identifier-2026"',
+            'plain = "sk-thisisalonglowercaseenglishwordwithoutdigits"',
+            'arn = "arn:aws:iam::123456789012:user/alice/access-key/AKIAIOSFODNN7EXAMPLE"',
+            'arn2 = "user/svc-deploy/access-key/AKIAI44QH8DHBEXAMPLE"',
+        ])
+        self.assertEqual(self.detector.detect_secrets_in_text(false_positives, "live.json"), [])
+
+        # 真实形态的 legacy sk-、DeepSeek 32 位 hex、URL 查询参数中的 sk-proj-、sk-admin- 仍必须稳定检出
+        deepseek_hex = "sk-9f4c2a8b7d1e6053a9b4c7d2e8f10365"
+        admin_key = "sk-admin-Q7mK9pR2vX8nL4wZ_tB6yC3fH5jD1sA0eG2uN8rM4kP9vW7"
+        valid_text = "\n".join([
+            f'legacy = "{SYNTHETIC_OPENAI_LEGACY}"',
+            f'deepseek = "{deepseek_hex}"',
+            f'url = "https://api.acme.dev/chat?api_key={SYNTHETIC_OPENAI_PROJ}"',
+            f'admin = "{admin_key}"',
+        ])
+        findings = self.detector.deduplicate_findings(
+            self.detector.detect_secrets_in_text(valid_text, "client.py")
+        )
+        found_secrets = {item["secret"] for item in findings}
+        self.assertEqual(
+            found_secrets,
+            {SYNTHETIC_OPENAI_LEGACY, deepseek_hex, SYNTHETIC_OPENAI_PROJ, admin_key},
+        )
+        for item in findings:
+            self.assertEqual(item["confidence"], "high")
+
     def test_comment_line_downgrades_strong_prefix_to_medium(self):
         text = f'# backup: "{SYNTHETIC_OPENAI_LEGACY}"\n'
         findings = self.detector.detect_secrets_in_text(text, "app/main.py")

@@ -81,18 +81,19 @@ EVENT_PER_PAGE = int(os.getenv("EVENT_PER_PAGE", 100))
 # 全面覆盖：Anthropic、OpenAI、AWS Bedrock Claude、OpenRouter、
 # Google AI Studio / Gemini API、Vertex AI Gemini、Azure Claude、Azure GPT 等
 SENSITIVE_PATTERNS = [
-    # ===== 强格式前缀密钥（特定前缀必须排在通用 sk- 之前） =====
-    # OpenAI Project / Service Account API Key
-    r"sk-proj-[a-zA-Z0-9_-]{32,}",
-    r"sk-svcacct-[a-zA-Z0-9_-]{32,}",
+    # ===== 强格式前缀密钥（特定前缀必须排在通用 sk- 之前；加负向后行断言防止命中英文词尾或 URL 路径） =====
+    # OpenAI Project / Service Account / Admin API Key
+    r"(?<![A-Za-z0-9_-])sk-proj-[a-zA-Z0-9_-]{32,}",
+    r"(?<![A-Za-z0-9_-])sk-svcacct-[a-zA-Z0-9_-]{32,}",
+    r"(?<![A-Za-z0-9_-])sk-admin-[a-zA-Z0-9_-]{32,}",
     # Anthropic Claude API Key
-    r"sk-ant-[a-zA-Z0-9_-]{32,}",
+    r"(?<![A-Za-z0-9_-])sk-ant-[a-zA-Z0-9_-]{32,}",
     # OpenRouter API Key
-    r"sk-or-v1-[0-9a-fA-F]{64}",
-    # OpenAI 及兼容格式密钥
-    r"sk-[a-zA-Z0-9_-]{32,}",
+    r"(?<![A-Za-z0-9_-])sk-or-v1-[0-9a-fA-F]{64}\b",
+    # OpenAI 及兼容格式密钥（legacy/DeepSeek/One-API 均为纯字母数字，不含连字符，避免误抓 sk-hynix-to-invest-... 等 URL slug）
+    r"(?<![A-Za-z0-9_/-])sk-[a-zA-Z0-9]{32,}(?![A-Za-z0-9_-])",
     # Google AI Studio / Gemini API Key
-    r"AIza[0-9A-Za-z_-]{35}",
+    r"(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}\b",
     # Google Vertex AI Express Mode API Key
     r"\bAQ\.[A-Za-z0-9_-]{35,}\b",
     # GCP Service Account JSON 私钥（Vertex AI 认证）
@@ -102,15 +103,15 @@ SENSITIVE_PATTERNS = [
     # AWS IAM Access Key ID (Bedrock SigV4 认证)
     r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
     # Hugging Face Access Token
-    r"hf_[a-zA-Z0-9]{30,}",
+    r"(?<![A-Za-z0-9_-])hf_[a-zA-Z0-9]{30,}\b",
     # Groq API Key
-    r"gsk_[a-zA-Z0-9]{32,}",
+    r"(?<![A-Za-z0-9_-])gsk_[a-zA-Z0-9]{32,}\b",
     # xAI (Grok) API Key
-    r"xai-[a-zA-Z0-9_-]{32,}",
+    r"(?<![A-Za-z0-9_/-])xai-[a-zA-Z0-9_-]{32,}",
     # Replicate / Perplexity / Fireworks 强前缀密钥
-    r"\br8_[a-zA-Z0-9]{32,}",
-    r"\bpplx-[a-zA-Z0-9]{32,}",
-    r"\bfw_[a-zA-Z0-9]{32,}",
+    r"\br8_[a-zA-Z0-9]{32,}\b",
+    r"(?<![A-Za-z0-9_/-])pplx-[a-zA-Z0-9]{32,}\b",
+    r"\bfw_[a-zA-Z0-9]{32,}\b",
 
     # ===== 常见环境变量名模式 (snake_case，使用 \b 防止被更短的子串变量名抢先匹配) =====
     # Azure Claude / Azure AI Foundry

@@ -105,6 +105,9 @@ class ReportGenerator:
                         pattern=pattern,
                         snippet=snippet,
                         base_url=finding.get("base_url", ""),
+                        highlight_token=(
+                            self._mask_secret(secret) if (self.mask_secrets and secret) else secret
+                        ),
                     )
                 )
 
@@ -118,6 +121,32 @@ class ReportGenerator:
 
         return filepath
 
+    @staticmethod
+    def extract_centered_snippet(
+        snippet: str,
+        highlight_token: str = "",
+        max_chars: int = _MAX_LINE_PREVIEW_CHARS,
+    ) -> str:
+        """
+        对超长单行（如压缩 JSON/JS）以命中密钥为中心截取前后文窗口，
+        避免固定截断前 500 字符把真实命中位置截丢。
+        """
+        cleaned = (snippet or "").strip()
+        if len(cleaned) <= max_chars:
+            return cleaned
+        if highlight_token:
+            pos = cleaned.find(highlight_token)
+            if pos >= 0:
+                if pos + len(highlight_token) <= max_chars:
+                    return cleaned[:max_chars] + "..."
+                half = max(40, (max_chars - len(highlight_token)) // 2)
+                start = max(0, pos - half)
+                end = min(len(cleaned), start + max_chars)
+                prefix = "..." if start > 0 else ""
+                suffix = "..." if end < len(cleaned) else ""
+                return f"{prefix}{cleaned[start:end]}{suffix}"
+        return cleaned[:max_chars] + "..."
+
     @classmethod
     def format_finding_block(
         cls,
@@ -130,13 +159,16 @@ class ReportGenerator:
         snippet: str,
         fallback_rule: str = "",
         base_url: str = "",
+        highlight_token: str = "",
     ) -> List[str]:
         """生成统一的分块纯文本单条命中记录（供全仓报告与 Events 每日汇总共用）。"""
         location = f"{file_path}:{line_number}" if line_number else file_path
         rule_desc = cls.explain_pattern(pattern) if pattern else (fallback_rule or "未知规则")
-        cleaned_snippet = snippet.strip()
-        if len(cleaned_snippet) > _MAX_LINE_PREVIEW_CHARS:
-            cleaned_snippet = cleaned_snippet[:_MAX_LINE_PREVIEW_CHARS] + "..."
+        cleaned_snippet = cls.extract_centered_snippet(
+            snippet,
+            highlight_token=highlight_token,
+            max_chars=_MAX_LINE_PREVIEW_CHARS,
+        )
         block = [
             f"[{index}]",
             f"时间: {scan_time}",
@@ -206,11 +238,12 @@ class ReportGenerator:
 
     def _format_line_content(self, line_content: str, secret: str) -> str:
         cleaned = line_content.strip()
+        highlight = secret
         if self.mask_secrets and secret:
-            cleaned = cleaned.replace(secret, self._mask_secret(secret))
-        if len(cleaned) > _MAX_LINE_PREVIEW_CHARS:
-            return cleaned[:_MAX_LINE_PREVIEW_CHARS] + "..."
-        return cleaned
+            masked = self._mask_secret(secret)
+            cleaned = cleaned.replace(secret, masked)
+            highlight = masked
+        return self.extract_centered_snippet(cleaned, highlight_token=highlight)
 
     def _identify_secret_type(self, secret: str, pattern: str = "") -> str:
         return SecretDetector.identify_secret_type(secret, pattern)
@@ -226,9 +259,11 @@ class ReportGenerator:
             return "OpenAI Project API Key (sk-proj-...)"
         if "sk-svcacct-" in pattern:
             return "OpenAI Service Account API Key (sk-svcacct-...)"
+        if "sk-admin-" in pattern:
+            return "OpenAI Admin API Key (sk-admin-...)"
         if "sk-ant-" in pattern:
             return "Anthropic Claude API Key (sk-ant-...)"
-        if pattern.startswith("sk-"):
+        if pattern.startswith("sk-") or "sk-[" in pattern:
             return "OpenAI / Compatible API Key (sk-...)"
         if "AIza" in pattern:
             return "Google AI Studio / Gemini API Key (AIza...)"
@@ -240,11 +275,11 @@ class ReportGenerator:
             return "AWS Bedrock API Key (ABSK...)"
         if "AKIA|ASIA" in pattern:
             return "AWS Access Key ID (AKIA/ASIA...)"
-        if pattern.startswith("hf_"):
+        if pattern.startswith("hf_") or "hf_[" in pattern:
             return "Hugging Face Token (hf_...)"
-        if pattern.startswith("gsk_"):
+        if pattern.startswith("gsk_") or "gsk_[" in pattern:
             return "Groq API Key (gsk_...)"
-        if pattern.startswith("xai-"):
+        if pattern.startswith("xai-") or "xai-[" in pattern:
             return "xAI API Key (xai-...)"
         if "r8_" in pattern:
             return "Replicate API Token (r8_...)"

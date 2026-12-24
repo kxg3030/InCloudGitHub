@@ -185,6 +185,7 @@ class EventArchiver:
                         pattern=item.pattern,
                         snippet=item.line_content or item.secret,
                         fallback_rule=item.secret_type,
+                        highlight_token=item.secret,
                     )
                 )
 
