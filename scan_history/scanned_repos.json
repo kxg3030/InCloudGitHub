@@ -1371,8 +1371,183 @@
       "findings_count": 0,
       "scan_type": "auto:ai-projects",
       "scan_count": 1
+    },
+    "trustyai-explainability/trustyai-sdk": {
+      "first_scan": "2026-12-24 02:32:42",
+      "last_scan": "2026-12-24 02:32:42",
+      "findings_count": 2,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "first-storm/pdf-gen": {
+      "first_scan": "2026-12-24 02:32:55",
+      "last_scan": "2026-12-24 02:32:55",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "A2B78/gitbrowser": {
+      "first_scan": "2026-12-24 02:33:10",
+      "last_scan": "2026-12-24 02:33:10",
+      "findings_count": 1,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "codekaa1ciu1/app-crawler": {
+      "first_scan": "2026-12-24 02:33:25",
+      "last_scan": "2026-12-24 02:33:25",
+      "findings_count": 1,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "everett7623/Citeoryx": {
+      "first_scan": "2026-12-24 02:34:15",
+      "last_scan": "2026-12-24 02:34:15",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "swadhinbiswas/ForgeDesk": {
+      "first_scan": "2026-12-24 02:37:43",
+      "last_scan": "2026-12-24 02:37:43",
+      "findings_count": 1,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "eyalrot/ollama_openai": {
+      "first_scan": "2026-12-24 02:38:58",
+      "last_scan": "2026-12-24 02:38:58",
+      "findings_count": 7,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "brinkqiang/dmsystem": {
+      "first_scan": "2026-12-24 02:39:45",
+      "last_scan": "2026-12-24 02:39:45",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "devrgar-cyber/ghostlinklabs": {
+      "first_scan": "2026-12-24 02:43:00",
+      "last_scan": "2026-12-24 02:43:00",
+      "findings_count": 9,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "Farhodoff/kaiwa.live": {
+      "first_scan": "2026-12-24 02:50:28",
+      "last_scan": "2026-12-24 02:50:28",
+      "findings_count": 5,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "digitizingvietnam/poetry-chef": {
+      "first_scan": "2026-12-24 02:50:37",
+      "last_scan": "2026-12-24 02:50:37",
+      "findings_count": 1,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "KonradKrol/prawdowid-hacknation": {
+      "first_scan": "2026-12-24 02:51:28",
+      "last_scan": "2026-12-24 02:51:28",
+      "findings_count": 24,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "lewellyn7/autodev-multiagent": {
+      "first_scan": "2026-12-24 02:51:49",
+      "last_scan": "2026-12-24 02:51:49",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "TermiQue/Noiseless-Java": {
+      "first_scan": "2026-12-24 02:52:28",
+      "last_scan": "2026-12-24 02:52:28",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "towi-2000/accplication_assistant": {
+      "first_scan": "2026-12-24 02:52:39",
+      "last_scan": "2026-12-24 02:52:39",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "bogati42/AI-LIST": {
+      "first_scan": "2026-12-24 02:52:42",
+      "last_scan": "2026-12-24 02:52:42",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "clipmagic/FormBuilderProcessorGPTLive": {
+      "first_scan": "2026-12-24 02:52:59",
+      "last_scan": "2026-12-24 02:52:59",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "miracle709/ai-real-estate-assistant": {
+      "first_scan": "2026-12-24 02:53:09",
+      "last_scan": "2026-12-24 02:53:09",
+      "findings_count": 1,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "Brian125bot/getit": {
+      "first_scan": "2026-12-24 02:54:02",
+      "last_scan": "2026-12-24 02:54:02",
+      "findings_count": 9,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "diShine-digital-agency/data-optimizer": {
+      "first_scan": "2026-12-24 02:54:31",
+      "last_scan": "2026-12-24 02:54:31",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "schmug/VistAI": {
+      "first_scan": "2026-12-24 02:55:15",
+      "last_scan": "2026-12-24 02:55:15",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "PavelMelnik94/llm-for-frontend-study": {
+      "first_scan": "2026-12-24 02:55:32",
+      "last_scan": "2026-12-24 02:55:32",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "arissazheng/fit-game": {
+      "first_scan": "2026-12-24 02:55:55",
+      "last_scan": "2026-12-24 02:55:55",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "IbrahimAbdelsattar/SupplyMindAI": {
+      "first_scan": "2026-12-24 02:59:10",
+      "last_scan": "2026-12-24 02:59:10",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
+    },
+    "shreenithdevadiga-glitch/Zeno-Ai-Next": {
+      "first_scan": "2026-12-24 02:59:41",
+      "last_scan": "2026-12-24 02:59:41",
+      "findings_count": 0,
+      "scan_type": "auto:ai-projects",
+      "scan_count": 1
     }
   },
-  "total_scanned": 196,
-  "last_updated": "2026-12-24 02:29:27"
+  "total_scanned": 221,
+  "last_updated": "2026-12-24 02:59:41"
 }
