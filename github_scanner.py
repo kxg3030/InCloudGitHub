@@ -2,12 +2,15 @@
 GitHub 仓库扫描模块（全仓扫描模式）
 """
 import math
+import os
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Set, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from config import (
     AI_FILE_SCOPED_CODE_QUERIES,
@@ -26,6 +29,7 @@ from config import (
     RECENT_PUSH_DAYS,
     REPO_SEARCH_DELAY_SECONDS,
     SEARCH_RATE_LIMIT_FALLBACK_SLEEP,
+    configure_network_proxy,
     parse_github_tokens,
 )
 from console_logger import log_err, log_info, log_scan, log_skip, log_wait, log_warn
@@ -50,6 +54,58 @@ class CoreRateLimitExceededError(RuntimeError):
         self.remaining = remaining
         self.partial_findings: List[Dict] = list(partial_findings or [])
         super().__init__(message)
+
+
+def build_transient_http_retry() -> Retry:
+    """
+    构造有界瞬断重试策略：
+    - 仅重试瞬时连接/TLS 断流与 500/502/503/504 网关异常；
+    - 绝不自动盲重试 403/429 速率限制，避免短时间连撞风控。
+    """
+    return Retry(
+        total=3,
+        connect=3,
+        read=2,
+        status=2,
+        backoff_factor=1.0,
+        status_forcelist=(500, 502, 503, 504),
+        allowed_methods=frozenset(["GET", "HEAD"]),
+        raise_on_status=False,
+    )
+
+
+def _sanitize_proxy_for_log(raw_url: str) -> str:
+    """脱敏代理 URL 中的认证信息，日志仅保留 scheme://host:port。"""
+    if not raw_url:
+        return ""
+    parsed = urlparse(raw_url)
+    if not parsed.hostname:
+        return "<configured-proxy>"
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    port = f":{parsed.port}" if parsed.port else ""
+    scheme = parsed.scheme or "http"
+    return f"{scheme}://{host}{port}"
+
+
+def format_network_error_hint(exc: Exception) -> str:
+    """将常见 SSLEOFError / ProxyError 转换为直观的中文排障提示（不泄露任何凭据）。"""
+    text = str(exc)
+    lower = text.lower()
+    active_proxy = _sanitize_proxy_for_log(os.getenv("HTTPS_PROXY") or os.getenv("HTTP_PROXY") or "")
+    if "unexpected_eof_while_reading" in lower or "ssl" in lower:
+        if active_proxy:
+            return (
+                f"访问 GitHub 发生 SSL 连接中断 ({type(exc).__name__})。"
+                f"当前已配置代理 {active_proxy}，请确认代理端口已启动且使用 http:// 协议头（勿用 https://）。"
+            )
+        return (
+            f"直连 api.github.com 发生 SSL 握手断流 ({type(exc).__name__})。"
+            "常见于本机未开启代理或未配置环境变量，请在 .env 中取消注释并设置 "
+            "HTTP_PROXY=http://127.0.0.1:<代理端口> 与 HTTPS_PROXY=http://127.0.0.1:<代理端口> 后重试。"
+        )
+    if "proxy" in lower:
+        return f"代理连接失败 ({type(exc).__name__})，请检查 .env 中的 HTTP_PROXY / HTTPS_PROXY 地址与端口是否存活。"
+    return f"GitHub 网络请求异常 ({type(exc).__name__}): {text[:180]}"
 
 
 _HIGH_VALUE_FILE_MARKERS = (
@@ -249,9 +305,10 @@ class GitHubScanner:
         if Github is None:
             raise ImportError("PyGithub 未安装，请执行 pip install -r requirements.txt")
 
+        configure_network_proxy()
         self._tokens: List[str] = resolved_tokens
         self._clients: List[object] = [
-            Github(tok, timeout=30, retry=None) for tok in self._tokens
+            Github(tok, timeout=30, retry=build_transient_http_retry()) for tok in self._tokens
         ]
         self._client_index = 0
         self.github = self._clients[0]
@@ -260,6 +317,9 @@ class GitHubScanner:
         self._excluded_dirs = set(EXCLUDED_DIRS)
         self._last_request_mono: Dict[str, float] = {}
         self._raw_session = requests.Session()
+        adapter = HTTPAdapter(max_retries=build_transient_http_retry())
+        self._raw_session.mount("https://", adapter)
+        self._raw_session.mount("http://", adapter)
         self._raw_session.headers.update({"User-Agent": "InCloudGitHub-Scanner/2.1"})
 
     def rotate_token(self) -> bool:
@@ -357,9 +417,14 @@ class GitHubScanner:
     ) -> bool:
         """
         等待速率限制重置（UTC 对齐且带有界等待上限）。
-        返回 True 表示可以继续请求，返回 False 表示等待将超出 deadline_monotonic 应提前中止。
+        返回 True 表示可以继续请求，返回 False 表示超出时间窗口或网络/SSL 不可达应提前中止。
         """
-        info = self.get_rate_limit_info(bucket=bucket)
+        try:
+            info = self.get_rate_limit_info(bucket=bucket)
+        except requests.RequestException as exc:
+            log_err(format_network_error_hint(exc))
+            return False
+
         if info["remaining"] < min_remaining:
             wait_time = compute_rate_limit_wait_seconds(info["reset"], buffer_seconds=5)
             if wait_time > 0:
@@ -396,6 +461,9 @@ class GitHubScanner:
                         }
                     )
             return repos
+        except requests.RequestException as e:
+            log_err(format_network_error_hint(e))
+            return []
         except GithubException as e:
             log_err(f"获取用户仓库失败: {e}")
             return []
@@ -418,6 +486,9 @@ class GitHubScanner:
                         }
                     )
             return repos
+        except requests.RequestException as e:
+            log_err(format_network_error_hint(e))
+            return []
         except GithubException as e:
             log_err(f"获取组织仓库失败: {e}")
             return []
@@ -531,6 +602,9 @@ class GitHubScanner:
                         return all_repos
                     log_warn(f"最新仓库搜索 '{keyword}' 出错: {e}")
                     break
+                except requests.RequestException as e:
+                    log_err(format_network_error_hint(e))
+                    return all_repos
 
         log_info(
             f"/search/repositories 获取 {len(all_repos)} 个最新活跃未扫仓库（跳过 {skipped_count} 个已扫描）"
@@ -631,6 +705,9 @@ class GitHubScanner:
                         return all_repos
                     log_warn(f"代码搜索 '{keyword}' 时出错: {e}")
                     break
+                except requests.RequestException as e:
+                    log_err(format_network_error_hint(e))
+                    return all_repos
 
         log_info(
             f"/search/code 补充 {len(all_repos)} 个未扫仓库（跳过 {skipped_count} 个已扫描）"
@@ -718,6 +795,9 @@ class GitHubScanner:
 
         try:
             repo = self._get_repo(repo_full_name)
+        except requests.RequestException as e:
+            log_err(format_network_error_hint(e))
+            return []
         except GithubException as e:
             if is_github_rate_limit_error(e):
                 raise CoreRateLimitExceededError(f"获取仓库元数据触发 Core 限流: {e}", remaining=0) from e
@@ -918,6 +998,9 @@ class GitHubScanner:
                 return content.decoded_content.decode("utf-8")
             except (UnicodeDecodeError, AssertionError):
                 return None
+        except requests.RequestException as e:
+            log_warn(format_network_error_hint(e))
+            return None
         except GithubException as e:
             if is_github_rate_limit_error(e):
                 if self.rotate_token():

@@ -7,6 +7,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from config import (
     EVENT_HTTP_CONNECT_TIMEOUT,
@@ -15,6 +17,7 @@ from config import (
     EVENT_POLL_INTERVAL_SECONDS,
     GITHUB_API_BASE_URL,
     MAX_PATCH_CHARS,
+    configure_network_proxy,
 )
 from event_models import (
     AddedDiffLine,
@@ -125,10 +128,25 @@ class GitHubEventsClient:
         read_timeout: float = EVENT_HTTP_READ_TIMEOUT,
         session: Optional[requests.Session] = None,
     ):
+        configure_network_proxy()
         self.base_url = base_url.rstrip("/")
         self.timeout = (connect_timeout, read_timeout)
         self._owns_session = session is None
         self.session = session if session is not None else requests.Session()
+        if self._owns_session:
+            retry = Retry(
+                total=3,
+                connect=3,
+                read=2,
+                status=2,
+                backoff_factor=1.0,
+                status_forcelist=(500, 502, 503, 504),
+                allowed_methods=frozenset(["GET", "HEAD"]),
+                raise_on_status=False,
+            )
+            adapter = HTTPAdapter(max_retries=retry)
+            self.session.mount("https://", adapter)
+            self.session.mount("http://", adapter)
         self.session.headers.update(
             {
                 "Accept": "application/vnd.github+json",

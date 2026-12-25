@@ -8,15 +8,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from config import AI_FILE_SCOPED_CODE_QUERIES, parse_github_tokens
+import requests
+
+from config import AI_FILE_SCOPED_CODE_QUERIES, normalize_proxy_url, parse_github_tokens
 from github_scanner import (
     CoreRateLimitExceededError,
     GitHubScanner,
     GithubException,
     build_code_search_query,
     build_recent_repo_query,
+    build_transient_http_retry,
     compute_exception_retry_wait_seconds,
     compute_rate_limit_wait_seconds,
+    format_network_error_hint,
     is_github_rate_limit_error,
     prioritize_repo_files,
 )
@@ -710,6 +714,47 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
         self.assertIs(scanner.github, c2)
         self.assertTrue(scanner.rotate_token())
         self.assertIs(scanner.github, c1)
+
+    def test_proxy_url_normalization_and_ssl_eof_graceful_handling(self):
+        """验证本机 https:// 代理自动修正为 http://、有界重试不碰 403/429，且 SSL EOF 不再抛未处理崩溃。"""
+        self.assertEqual(normalize_proxy_url("https://127.0.0.1:10808"), "http://127.0.0.1:10808")
+        self.assertEqual(normalize_proxy_url("https://localhost:7890"), "http://localhost:7890")
+        self.assertEqual(normalize_proxy_url("127.0.0.1:10808"), "http://127.0.0.1:10808")
+        self.assertEqual(normalize_proxy_url("socks5h://127.0.0.1:10808"), "socks5h://127.0.0.1:10808")
+
+        retry = build_transient_http_retry()
+        self.assertNotIn(403, retry.status_forcelist)
+        self.assertNotIn(429, retry.status_forcelist)
+        self.assertIn(503, retry.status_forcelist)
+
+        ssl_exc = requests.exceptions.SSLError(
+            "HTTPSConnectionPool(host='api.github.com', port=443): UNEXPECTED_EOF_WHILE_READING"
+        )
+        hint = format_network_error_hint(ssl_exc)
+        self.assertIn("SSL", hint)
+        self.assertIn("PROXY", hint.upper())
+
+        with patch.dict(
+            "os.environ",
+            {"HTTPS_PROXY": "http://alice:super_secret_pw@127.0.0.1:10808"},
+            clear=False,
+        ):
+            masked_hint = format_network_error_hint(ssl_exc)
+            self.assertIn("http://127.0.0.1:10808", masked_hint)
+            self.assertNotIn("super_secret_pw", masked_hint)
+            self.assertNotIn("alice", masked_hint)
+
+        scanner = GitHubScanner.__new__(GitHubScanner)
+        scanner._repo_cache = {}
+        scanner._excluded_dirs = set()
+        scanner._last_request_mono = {}
+        scanner.github = MagicMock()
+        scanner.github.get_rate_limit.side_effect = ssl_exc
+
+        self.assertFalse(scanner.wait_for_rate_limit(bucket="search", min_remaining=2))
+        with patch("github_scanner.time.sleep"):
+            repos = scanner.search_recent_ai_repos(max_repos=5)
+        self.assertEqual(repos, [])
 
 
 if __name__ == "__main__":

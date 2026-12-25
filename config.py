@@ -3,10 +3,54 @@
 """
 import os
 from typing import List, Optional
+from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 # 加载环境变量
 load_dotenv()
+
+
+def normalize_proxy_url(raw_url: str) -> str:
+    """
+    规范化代理地址：
+    1. 裸 host:port（如 127.0.0.1:10808）自动补全 http://；
+    2. 本机回环 https://127.0.0.1:... 或 https://localhost:... 自动修正为 http://，
+       避免 urllib3 2.x 对本机 HTTP 代理发起 TLS-in-TLS 握手触发 SSLEOFError。
+    """
+    cleaned = (raw_url or "").strip()
+    if not cleaned:
+        return ""
+    if "://" not in cleaned:
+        cleaned = f"http://{cleaned}"
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme.lower() == "https" and host in ("127.0.0.1", "localhost", "::1"):
+        cleaned = "http://" + cleaned[len("https://") :]
+    return cleaned
+
+
+def configure_network_proxy() -> str:
+    """
+    统一同步 PROXY_URL / HTTP_PROXY / HTTPS_PROXY 环境变量供 PyGithub 与 requests 共用，
+    并自动修正本机代理的 https:// scheme 误配。返回当前生效的 HTTPS 代理地址（无则空串）。
+    """
+    proxy_url = normalize_proxy_url(os.getenv("PROXY_URL") or os.getenv("GITHUB_PROXY_URL") or "")
+    http_proxy = normalize_proxy_url(os.getenv("HTTP_PROXY") or os.getenv("http_proxy") or "")
+    https_proxy = normalize_proxy_url(os.getenv("HTTPS_PROXY") or os.getenv("https_proxy") or "")
+
+    effective_http = http_proxy or proxy_url
+    effective_https = https_proxy or proxy_url or http_proxy
+
+    if effective_http:
+        os.environ["HTTP_PROXY"] = effective_http
+        os.environ["http_proxy"] = effective_http
+    if effective_https:
+        os.environ["HTTPS_PROXY"] = effective_https
+        os.environ["https_proxy"] = effective_https
+    return effective_https
+
+
+EFFECTIVE_HTTPS_PROXY = configure_network_proxy()
 
 
 def _parse_bool_env(name: str, default: bool) -> bool:

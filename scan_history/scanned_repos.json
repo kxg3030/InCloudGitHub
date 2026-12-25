@@ -1959,8 +1959,295 @@
       "findings_count": 0,
       "scan_type": "auto:hybrid:file-capped",
       "scan_count": 1
+    },
+    "Atlantispy/atlas": {
+      "first_scan": "2026-12-24 18:11:50",
+      "last_scan": "2026-12-24 18:11:50",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "royboy1990/RoosterAI": {
+      "first_scan": "2026-12-24 18:12:46",
+      "last_scan": "2026-12-24 18:12:46",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "PhonePe/arnold": {
+      "first_scan": "2026-12-24 18:14:19",
+      "last_scan": "2026-12-24 18:14:19",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "Sumonta-Kolley/Google_Sheet_Analyzer_N8N": {
+      "first_scan": "2026-12-24 18:14:22",
+      "last_scan": "2026-12-24 18:14:22",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "vllm-project/vllm": {
+      "first_scan": "2026-12-24 18:16:01",
+      "last_scan": "2026-12-24 18:16:01",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "harangue-8627-boycotts/Claude-AI-Advanced-Suite": {
+      "first_scan": "2026-12-24 18:16:04",
+      "last_scan": "2026-12-24 18:16:04",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "smg-project/smg": {
+      "first_scan": "2026-12-24 18:17:42",
+      "last_scan": "2026-12-24 18:17:42",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "thedotmack/claude-mem": {
+      "first_scan": "2026-12-24 18:19:16",
+      "last_scan": "2026-12-24 18:19:16",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "Sma1lboy/rove": {
+      "first_scan": "2026-12-24 18:20:49",
+      "last_scan": "2026-12-24 18:20:49",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "code-yeongyu/oh-my-openagent": {
+      "first_scan": "2026-12-24 18:22:26",
+      "last_scan": "2026-12-24 18:22:26",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "BryceRosky/cocami": {
+      "first_scan": "2026-12-24 18:22:31",
+      "last_scan": "2026-12-24 18:22:31",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "tannosukeee/VybeTutor": {
+      "first_scan": "2026-12-24 18:23:31",
+      "last_scan": "2026-12-24 18:23:31",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "aiclub-center/ai-subscription-prices": {
+      "first_scan": "2026-12-24 18:24:22",
+      "last_scan": "2026-12-24 18:24:22",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "keerthanajithin17/ai-chatbot": {
+      "first_scan": "2026-12-24 18:24:30",
+      "last_scan": "2026-12-24 18:24:30",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "Mr-Siyam/vectorforge-studio": {
+      "first_scan": "2026-12-24 18:24:41",
+      "last_scan": "2026-12-24 18:24:41",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "sl10627/openrouter-panel-cloud": {
+      "first_scan": "2026-12-24 18:24:47",
+      "last_scan": "2026-12-24 18:24:47",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "CodedAi-Portal/Local-Portal-Template": {
+      "first_scan": "2026-12-24 18:24:55",
+      "last_scan": "2026-12-24 18:24:55",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "cogwheel0/conduit": {
+      "first_scan": "2026-12-24 18:26:39",
+      "last_scan": "2026-12-24 18:26:39",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "tovrr/quill-ai": {
+      "first_scan": "2026-12-24 18:28:17",
+      "last_scan": "2026-12-24 18:28:17",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "zerdastudio/llm-router": {
+      "first_scan": "2026-12-24 18:28:34",
+      "last_scan": "2026-12-24 18:28:34",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "subhamviky/e2a-managed-providers": {
+      "first_scan": "2026-12-24 18:30:09",
+      "last_scan": "2026-12-24 18:30:09",
+      "findings_count": 1,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "sverg84/kitchenkin": {
+      "first_scan": "2026-12-24 18:31:48",
+      "last_scan": "2026-12-24 18:31:48",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "tiqsclass6/full-cloud-dashboard": {
+      "first_scan": "2026-12-24 18:33:23",
+      "last_scan": "2026-12-24 18:33:23",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "sunerpy/bedrock-gateway-rust": {
+      "first_scan": "2026-12-24 18:34:57",
+      "last_scan": "2026-12-24 18:34:57",
+      "findings_count": 1,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "awaku7/agentcli": {
+      "first_scan": "2026-12-24 18:36:36",
+      "last_scan": "2026-12-24 18:36:36",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "nilskluewer/pi-web-search-research-llm-gcp": {
+      "first_scan": "2026-12-24 18:36:43",
+      "last_scan": "2026-12-24 18:36:43",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "Mustafiz82/n8n-nodes-google-vertex-context-cache": {
+      "first_scan": "2026-12-24 18:36:58",
+      "last_scan": "2026-12-24 18:36:58",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "ariqlubis/jiraai": {
+      "first_scan": "2026-12-24 18:37:05",
+      "last_scan": "2026-12-24 18:37:05",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "zexindai/llm-bridge": {
+      "first_scan": "2026-12-24 18:37:50",
+      "last_scan": "2026-12-24 18:37:50",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "jyppy77-hash/hybride-api": {
+      "first_scan": "2026-12-24 18:39:24",
+      "last_scan": "2026-12-24 18:39:24",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "flam7791/governed-llm-gateway": {
+      "first_scan": "2026-12-24 18:40:34",
+      "last_scan": "2026-12-24 18:40:34",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "BerriAI/litellm": {
+      "first_scan": "2026-12-24 18:42:15",
+      "last_scan": "2026-12-24 18:42:15",
+      "findings_count": 3,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "epam/ai-dial-adapter-openai": {
+      "first_scan": "2026-12-24 18:43:52",
+      "last_scan": "2026-12-24 18:43:52",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "greengerald9/governed-rag-copilot": {
+      "first_scan": "2026-12-24 18:44:03",
+      "last_scan": "2026-12-24 18:44:03",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "Endika/mintza": {
+      "first_scan": "2026-12-24 18:45:35",
+      "last_scan": "2026-12-24 18:45:35",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "KruxAI/ragbuilder": {
+      "first_scan": "2026-12-24 18:47:11",
+      "last_scan": "2026-12-24 18:47:11",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "boldare/openai-assistant": {
+      "first_scan": "2026-12-24 18:48:43",
+      "last_scan": "2026-12-24 18:48:43",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "daydreamsai/daydreams": {
+      "first_scan": "2026-12-24 18:50:14",
+      "last_scan": "2026-12-24 18:50:14",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid:file-capped",
+      "scan_count": 1
+    },
+    "lonehsigle/wechat_hot_article_agent": {
+      "first_scan": "2026-12-24 18:51:46",
+      "last_scan": "2026-12-24 18:51:46",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "op7418/Claude-to-IM-skill": {
+      "first_scan": "2026-12-24 18:52:07",
+      "last_scan": "2026-12-24 18:52:07",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
+    },
+    "iceener/ai": {
+      "first_scan": "2026-12-24 18:53:33",
+      "last_scan": "2026-12-24 18:53:33",
+      "findings_count": 0,
+      "scan_type": "auto:hybrid",
+      "scan_count": 1
     }
   },
-  "total_scanned": 280,
-  "last_updated": "2026-12-24 05:57:30"
+  "total_scanned": 321,
+  "last_updated": "2026-12-24 18:53:33"
 }
