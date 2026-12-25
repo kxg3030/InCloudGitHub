@@ -1,0 +1,47 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-25 10:33:57 - 2026-12-25 11:04:16 (UTC+8, 耗时 30分18秒)
+扫描类型: 自动双源扫描（最新活跃仓库 + Code Search）
+命中数: 6 | 涉及仓库: 4
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-25 10:43:48
+仓库地址: https://github.com/NabinSharmaitgithub/stardive-android
+文件路径: app/google-services.json:39
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "current_key": "AIzaSyCrzwXLH5UkYDYhK1M3tX2CvTH8PMFHoGw"
+
+[2]
+时间: 2026-12-25 10:48:02
+仓库地址: https://github.com/noteflowai/ai-chat-for-amazon-bedrock
+文件路径: tests/api-key.php:135
+匹配规则: AWS Bedrock API Key (ABSK...)
+代码片段: $long_term  = 'ABSKQmVkcm9ja0FQSUtleS1leGFtcGxlLWF0LTEyMzQ1Njc4OTAxMjo' . str_repeat( 'A', 60 ) . '=';
+
+[3]
+时间: 2026-12-25 11:02:13
+仓库地址: https://github.com/EvanBacon/pillar-valley
+文件路径: google-services.json:24
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "current_key": "AIzaSyAzxfrIHhdVQj-B6oAxuAME3zeSPsoS-U8"
+
+[4]
+时间: 2026-12-25 11:02:13
+仓库地址: https://github.com/EvanBacon/pillar-valley
+文件路径: app.json:29
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "apiKey": "AIzaSyAkOa9Hyx6aKaSItFWBbrw_zou6RlQYdck",
+
+[5]
+时间: 2026-12-25 11:02:13
+仓库地址: https://github.com/EvanBacon/pillar-valley
+文件路径: GoogleService-Info.plist:10
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: <string>AIzaSyDyq9f7W52GCYiBUzgCJCI45IlXaJYAoOU</string>
+
+[6]
+时间: 2026-12-25 11:02:26
+仓库地址: https://github.com/sushiswap/sushiswap-lite
+文件路径: app.json:26
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "apiKey": "AIzaSyANcyrmKaNPrM3QuRR17eA5a6iIDYt4NfQ",

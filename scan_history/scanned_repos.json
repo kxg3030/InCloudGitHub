@@ -319,7 +319,7 @@
       "first_scan": "2026-12-25 11:05:44",
       "last_scan": "2026-12-25 11:05:44",
       "findings_count": 0,
-      "scan_type": "auto:hybrid",
+      "scan_type": "auto:hybrid:file-capped",
       "scan_count": 1
     },
     "scoutme/milk": {
