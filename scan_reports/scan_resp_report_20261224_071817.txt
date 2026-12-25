@@ -1,0 +1,82 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-24 07:18:17 - 2026-12-24 08:03:17 (耗时 45分0秒)
+扫描类型: 自动双源扫描（最新活跃仓库 + Code Search）
+命中数: 11 | 涉及仓库: 6
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-24 07:23:54
+仓库地址: https://github.com/wnzai/magpie-rust
+文件路径: tests/v090.rs:536
+匹配规则: Anthropic Claude API Key (sk-ant-...)
+代码片段: let fake_key = "sk-ant-api03-99887766554433221100aabbccddeeff";
+
+[2]
+时间: 2026-12-24 07:30:04
+仓库地址: https://github.com/BerriAI/litellm
+文件路径: tests/unit/test_secret_redaction.py:195
+匹配规则: 通用 API_KEY/api_key 变量赋值
+代码片段: "api_key=a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+
+[3]
+时间: 2026-12-24 07:30:04
+仓库地址: https://github.com/BerriAI/litellm
+文件路径: litellm/scripts/ci_cd/TEST_KEY_PATTERNS.md:28
+匹配规则: 通用 API_KEY/api_key 变量赋值
+代码片段: api_key = "sk-test-abc123def456ghi789..."  # OpenAI-style test key
+
+[4]
+时间: 2026-12-24 07:30:04
+仓库地址: https://github.com/BerriAI/litellm
+文件路径: litellm/scripts/ci_cd/TEST_KEY_PATTERNS.md:30
+匹配规则: 通用 API_KEY/api_key 变量赋值
+代码片段: api_key = "sk-fake-xyz789uvw456rst123..."  # Fake key
+
+[5]
+时间: 2026-12-24 07:30:04
+仓库地址: https://github.com/BerriAI/litellm
+文件路径: tests/integration/security/test_hide_secrets_tool_traffic.py:25
+匹配规则: AWS Access Key ID (AKIA/ASIA...)
+代码片段: SECRET: Final = "AKIAIOSFODNN7EXAMPLE"
+
+[6]
+时间: 2026-12-24 07:30:04
+仓库地址: https://github.com/BerriAI/litellm
+文件路径: tests/integration/security/test_hide_secrets_tool_traffic.py:27
+匹配规则: OpenAI / Compatible API Key (sk-...)
+代码片段: MASTER_KEY: Final = "sk-integration-hide-secrets-7426-synthetic-master"
+
+[7]
+时间: 2026-12-24 07:43:31
+仓库地址: https://github.com/bslab-cn/dsh-quota-gemini-bslab
+文件路径: test.mjs:798
+匹配规则: AWS Access Key ID (AKIA/ASIA...)
+代码片段: "aws=AKIAIOSFODNN7EXAMPLE",
+
+[8]
+时间: 2026-12-24 07:49:57
+仓库地址: https://github.com/FunnymeowwooV0/star-observatory
+文件路径: data/hn_daily.csv:938
+匹配规则: OpenAI / Compatible API Key (sk-...)
+代码片段: 2026-10-05,7,Nearly 200 people under observation after Irkutsk lab worker dies from plague,179,139,https://news.ycombinator.com/item?id=49960084,https://www.themoscowtimes.com/2026/10/02/nearly-200-people-under-observation-after-irkutsk-lab-worker-dies-from-plague-a93857
+
+[9]
+时间: 2026-12-24 07:49:57
+仓库地址: https://github.com/FunnymeowwooV0/star-observatory
+文件路径: archive/2026-10.md:575
+匹配规则: OpenAI / Compatible API Key (sk-...)
+代码片段: | 7 | [Nearly 200 people under observation after Irkutsk lab worker dies from p](https://www.themoscowtimes.com/2026/10/02/nearly-200-people-under-observation-after-irkutsk-lab-worker-dies-from-plague-a93857) | 179 | 139 | [HN](https://news.ycombinator.com/item?id=49960084) |
+
+[10]
+时间: 2026-12-24 07:56:35
+仓库地址: https://github.com/subhamviky/e2a-managed-providers
+文件路径: e2a_managed/offline.py:366
+匹配规则: AWS Access Key ID (AKIA/ASIA...)
+代码片段: common = dict(aws_region=config.get("aws_region", "us-east-1"), aws_access_key="AKIAOFFLINEREPLAY000",
+
+[11]
+时间: 2026-12-24 08:01:34
+仓库地址: https://github.com/omarluq/cc-relay
+文件路径: internal/providers/bedrock_test.go:182
+匹配规则: AWS Access Key ID (AKIA/ASIA...)
+代码片段: creds := newMockCredentialsProvider("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
