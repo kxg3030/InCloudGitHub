@@ -13,6 +13,11 @@ from config import (
     EVENT_CURSOR_MAX_FINDING_IDS,
     EVENT_CURSOR_MAX_IDS,
     OUTPUT_DIR,
+    format_app_filename_ts,
+    format_app_time,
+    get_app_timezone_label,
+    now_app_time,
+    to_app_timezone,
 )
 from console_logger import log_warn
 from event_models import EventCursorState, EventFinding, utc_now_iso
@@ -118,7 +123,7 @@ class EventArchiver:
     # ===== 报告路径与写入 =====
 
     def build_event_report_path(self, report_time: Optional[datetime] = None) -> Path:
-        ts = (report_time or datetime.now()).strftime("%Y%m%d_%H%M%S")
+        ts = format_app_filename_ts(report_time)
         return self.output_dir / f"scan_event_report_{ts}.txt"
 
     def deduplicate_against_cursor(
@@ -151,20 +156,22 @@ class EventArchiver:
         """
         以与 scan_reports/scan_resp_report_*.txt 完全一致的分块纯文本格式写出 Events 扫描报告。
         """
-        report_time = datetime.now()
+        report_time = now_app_time()
+        start_time = to_app_timezone(scan_start_time)
         target_path = report_path if report_path is not None else self.build_event_report_path(report_time)
 
-        duration = max(0.0, (report_time - scan_start_time).total_seconds())
+        duration = max(0.0, (report_time - start_time).total_seconds())
         duration_str = (
             f"{int(duration // 60)}分{int(duration % 60)}秒"
             if duration >= 60
             else f"{int(duration)}秒"
         )
         repos_count = len({item.repo_url for item in findings}) if findings else 0
+        tz_label = get_app_timezone_label()
 
         lines: List[str] = [
             "InCloudGitHub 扫描报告",
-            f"扫描时间: {scan_start_time.strftime('%Y-%m-%d %H:%M:%S')} - {report_time.strftime('%Y-%m-%d %H:%M:%S')} (耗时 {duration_str})",
+            f"扫描时间: {format_app_time(start_time)} - {format_app_time(report_time)} ({tz_label}, 耗时 {duration_str})",
             f"扫描类型: events:{scope_key}",
             f"命中数: {len(findings)} | 涉及仓库: {repos_count}",
             "",
@@ -178,7 +185,7 @@ class EventArchiver:
                 lines.extend(
                     ReportGenerator.format_finding_block(
                         index=idx,
-                        scan_time=item.event_created_at,
+                        scan_time=format_app_time(item.event_created_at),
                         repo_url=item.repo_url,
                         file_path=item.file_path,
                         line_number=item.line_number,

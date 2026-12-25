@@ -9,6 +9,8 @@ import sys
 from datetime import datetime
 from typing import Optional
 
+from config import now_app_time, to_app_timezone
+
 
 ANSI_GREEN = "\033[1;32m"
 ANSI_RESET = "\033[0m"
@@ -42,7 +44,7 @@ def format_log(
     now: Optional[datetime] = None,
 ) -> str:
     """格式化单行固定宽度 ASCII 日志，仅在命中高亮时包裹 ANSI 绿色。"""
-    ts = (now or datetime.now()).strftime("%H:%M:%S")
+    ts = (to_app_timezone(now) if now is not None else now_app_time()).strftime("%H:%M:%S")
     padded_tag = f"{tag.upper():<5}"
     line = f"[{ts}] [{padded_tag}] {message}"
     color_enabled = should_use_color() if use_color is None else use_color

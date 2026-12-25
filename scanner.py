@@ -15,6 +15,8 @@ from config import (
     OUTPUT_DIR,
     RECENT_PUSH_DAYS,
     SHALLOW_CLONE_TIMEOUT_SECONDS,
+    format_app_time,
+    now_app_time,
 )
 from console_logger import (
     log_done,
@@ -263,7 +265,7 @@ class CloudScanner:
         all_findings: List[Dict] = []
         total = len(repos_to_scan)
         width = len(str(max(total, 1)))
-        effective_start = scan_start_time or datetime.now()
+        effective_start = scan_start_time or now_app_time()
 
         for idx, repo in enumerate(repos_to_scan, 1):
             if self._stop_requested:
@@ -398,7 +400,7 @@ class CloudScanner:
     def scan_user(self, username: str) -> str:
         """扫描指定用户的所有公开仓库"""
         log_info(f"开始扫描用户: {username}")
-        scan_start_time = datetime.now()
+        scan_start_time = now_app_time()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
         self.live_tracker.start(mode=f"user:{username}", stage="获取用户仓库列表")
@@ -427,7 +429,7 @@ class CloudScanner:
     def scan_organization(self, org_name: str) -> str:
         """扫描指定组织的所有公开仓库"""
         log_info(f"开始扫描组织: {org_name}")
-        scan_start_time = datetime.now()
+        scan_start_time = now_app_time()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
         self.live_tracker.start(mode=f"org:{org_name}", stage="获取组织仓库列表")
@@ -464,7 +466,7 @@ class CloudScanner:
             f"开始自动搜索 AI 相关项目（目标: {max_repos} 个未扫描仓库, "
             f"discovery={discovery_mode}, recent_days={recent_days}）"
         )
-        scan_start_time = datetime.now()
+        scan_start_time = now_app_time()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
         self.live_tracker.start(
@@ -504,7 +506,7 @@ class CloudScanner:
     def scan_single_repo(self, repo_full_name: str) -> str:
         """扫描单个仓库"""
         log_scan(f"单个仓库: {repo_full_name}")
-        scan_start_time = datetime.now()
+        scan_start_time = now_app_time()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
         self.live_tracker.start(
@@ -550,7 +552,7 @@ class CloudScanner:
         单仓失败或超时自动跳过，不中断整体批次；结果保存至 scan_reports/scan_resp_report_*.txt。
         """
         log_info(f"开始本地浅克隆扫描（共 {len(urls)} 个目标地址）")
-        scan_start_time = datetime.now()
+        scan_start_time = now_app_time()
         self._init_run_timer()
         run_report_path = self.report_generator.build_report_path(scan_start_time)
         self.live_tracker.start(
@@ -702,7 +704,7 @@ class CloudScanner:
             return []
 
         findings = []
-        scan_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        scan_time = format_app_time(now_app_time())
         repo_deadline = (
             self._monotonic() + self.max_repo_scan_seconds
             if self.max_repo_scan_seconds > 0

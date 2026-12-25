@@ -31,6 +31,8 @@ from config import (
     EVENT_CURSOR_FILE,
     LIVE_STATUS_FILE,
     OUTPUT_DIR,
+    format_app_time,
+    now_app_time,
 )
 from live_status import mask_secret_preview, read_live_status
 from secret_detector import SecretDetector
@@ -331,7 +333,7 @@ class DashboardDataStore:
                 "resp": resp_reports,
                 "event": event_reports,
             },
-            "server_time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "server_time": format_app_time(now_app_time()),
         }
 
     def get_findings(

@@ -10,7 +10,14 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
-from config import AI_FILE_SCOPED_CODE_QUERIES, normalize_proxy_url, parse_github_tokens
+from config import (
+    AI_FILE_SCOPED_CODE_QUERIES,
+    format_app_filename_ts,
+    format_app_time,
+    normalize_proxy_url,
+    parse_github_tokens,
+    resolve_app_timezone,
+)
 from github_scanner import (
     CoreRateLimitExceededError,
     GitHubScanner,
@@ -730,9 +737,14 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
         ssl_exc = requests.exceptions.SSLError(
             "HTTPSConnectionPool(host='api.github.com', port=443): UNEXPECTED_EOF_WHILE_READING"
         )
-        hint = format_network_error_hint(ssl_exc)
-        self.assertIn("SSL", hint)
-        self.assertIn("PROXY", hint.upper())
+        with patch.dict(
+            "os.environ",
+            {"HTTP_PROXY": "", "HTTPS_PROXY": "", "http_proxy": "", "https_proxy": ""},
+            clear=False,
+        ):
+            hint = format_network_error_hint(ssl_exc)
+            self.assertIn("SSL", hint)
+            self.assertIn("PROXY", hint.upper())
 
         with patch.dict(
             "os.environ",
@@ -755,6 +767,66 @@ class TestReportGeneratorAndHistory(unittest.TestCase):
         with patch("github_scanner.time.sleep"):
             repos = scanner.search_recent_ai_repos(max_repos=5)
         self.assertEqual(repos, [])
+
+    def test_report_and_filename_convert_utc_to_utc8_cross_day(self):
+        """验证报告文件名时间戳、头部扫描时间与单条 ISO UTC 时间均统一按 UTC+8 输出。"""
+        tz_cn = resolve_app_timezone("Asia/Shanghai")
+        self.assertEqual(
+            format_app_time("2026-12-24T19:57:35Z", tz=tz_cn),
+            "2026-12-25 03:57:35",
+        )
+        self.assertEqual(
+            format_app_filename_ts(datetime(2026, 12, 24, 21, 27, 57, tzinfo=timezone.utc), tz=tz_cn),
+            "20261225_052757",
+        )
+        # 显式偏移如 UTC-5 同样支持
+        tz_ny = resolve_app_timezone("UTC-5")
+        self.assertEqual(
+            format_app_time("2026-12-24T19:57:35Z", tz=tz_ny),
+            "2026-12-24 14:57:35",
+        )
+
+        # 即使宿主 Linux 容器设置了 TZ=UTC，只要未显式覆写 APP_TIMEZONE，默认仍保持 UTC+8
+        with patch.dict("os.environ", {"TZ": "UTC", "APP_TIMEZONE": ""}, clear=False):
+            self.assertEqual(
+                format_app_filename_ts(datetime(2026, 12, 24, 21, 27, 57, tzinfo=timezone.utc)),
+                "20261225_052757",
+            )
+            self.assertEqual(
+                format_app_time("2026-12-24T19:57:35Z"),
+                "2026-12-25 03:57:35",
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.dict("os.environ", {"APP_TIMEZONE": "Asia/Shanghai"}, clear=False):
+                generator = ReportGenerator(output_dir=tmpdir)
+                utc_start = datetime(2026, 12, 24, 21, 27, 57, tzinfo=timezone.utc)
+                fixed_path = generator.build_report_path(utc_start)
+                self.assertEqual(Path(fixed_path).name, "scan_resp_report_20261225_052757.txt")
+
+                out = generator.generate_report(
+                    [
+                        {
+                            "repo_url": "https://github.com/acme/tz-demo",
+                            "repo_name": "acme/tz-demo",
+                            "file_path": ".env",
+                            "line_number": 1,
+                            "line_content": f'OPENAI_API_KEY="{SYNTHETIC_KEY}"',
+                            "secret": SYNTHETIC_KEY,
+                            "pattern": r"sk-proj-[a-zA-Z0-9_-]{32,}",
+                            "confidence": "high",
+                            "scan_time": "2026-12-24T19:57:35Z",
+                        }
+                    ],
+                    scan_start_time=utc_start,
+                    scan_type="auto:hybrid",
+                    output_path=fixed_path,
+                )
+                content = Path(out).read_text(encoding="utf-8")
+                self.assertIn("扫描时间: 2026-12-25 05:27:57 - ", content)
+                self.assertIn("(UTC+8,", content)
+                self.assertIn("时间: 2026-12-25 03:57:35", content)
+                self.assertNotIn("2026-12-24T19:57:35Z", content)
 
 
 if __name__ == "__main__":

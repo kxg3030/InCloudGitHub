@@ -2,7 +2,7 @@
 import os
 import re
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -28,6 +28,11 @@ class TestConsoleLogger(unittest.TestCase):
         self.assertEqual(scan_line, "[10:47:05] [SCAN ] [ 1/50] acme/demo")
         self.assertNotIn("\033[", ok_line)
         self.assertNotIn("\033[", scan_line)
+
+        # UTC-aware 时间应自动转换为 UTC+8 展示
+        utc_now = datetime(2026, 12, 24, 2, 47, 5, tzinfo=timezone.utc)
+        utc_line = format_log("INFO", "utc convert", highlight_green=False, use_color=False, now=utc_now)
+        self.assertEqual(utc_line, "[10:47:05] [INFO ] utc convert")
 
     def test_hit_detail_two_lines_align_exactly_at_url_column(self):
         fixed_now = datetime(2026, 12, 24, 3, 43, 16)

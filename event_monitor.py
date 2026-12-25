@@ -18,6 +18,8 @@ from config import (
     EVENT_POLL_INTERVAL_SECONDS,
     LIVE_STATUS_FILE,
     MASK_SECRETS,
+    format_app_time,
+    now_app_time,
 )
 from console_logger import (
     log_done,
@@ -383,7 +385,7 @@ class GitHubEventMonitor:
         processed_set: Set[str] = set(cursor.processed_event_ids)
 
         started_at = utc_now_iso()
-        scan_start_dt = datetime.now()
+        scan_start_dt = now_app_time()
         start_mono = self._monotonic()
         deadline = start_mono + duration_minutes * 60.0 if duration_minutes > 0 else None
 
@@ -478,7 +480,8 @@ class GitHubEventMonitor:
                     self.live_tracker.record_hits(
                         [
                             {
-                                "archived_at": item.archived_at,
+                                "scan_time": format_app_time(item.event_created_at),
+                                "archived_at": format_app_time(item.archived_at),
                                 "repo_url": item.repo_url,
                                 "repo_name": item.repo_name,
                                 "file_path": item.file_path,

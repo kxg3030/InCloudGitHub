@@ -6,6 +6,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
+from config import format_app_time, now_app_time
 from console_logger import log_info, log_warn
 
 
@@ -72,7 +73,7 @@ class ScanHistory:
         findings_count: int = 0,
         scan_type: str = "unknown",
     ):
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now_str = format_app_time(now_app_time())
         existing = self.history["repos"].get(repo_full_name, {})
         self.history["repos"][repo_full_name] = {
             "first_scan": existing.get("first_scan", now_str),
@@ -101,7 +102,7 @@ class ScanHistory:
         if repo_full_name in self.history["repos"]:
             del self.history["repos"][repo_full_name]
             self.history["total_scanned"] = len(self.history["repos"])
-            self.history["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            self.history["last_updated"] = format_app_time(now_app_time())
             self._save_history()
             log_info(f"已从历史记录中移除: {repo_full_name}")
         else:

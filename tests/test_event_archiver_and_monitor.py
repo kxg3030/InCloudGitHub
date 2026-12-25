@@ -5,7 +5,7 @@ import re
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -97,15 +97,25 @@ class TestEventArchiver(unittest.TestCase):
             content = report_file.read_text(encoding="utf-8")
             self.assertIsNone(UNICODE_ICON_RE.search(content))
             self.assertIn("扫描类型: events:public", content)
+            self.assertIn("UTC+8", content)
             self.assertIn("命中数: 2 | 涉及仓库: 1", content)
             self.assertIn("[1]", content)
-            self.assertIn("时间: 2026-12-23T23:59:50Z", content)
+            # 2026-12-23T23:59:50Z / 2026-12-24T00:00:10Z 均已统一转换为 UTC+8
+            self.assertIn("时间: 2026-12-24 07:59:50", content)
+            self.assertIn("时间: 2026-12-24 08:00:10", content)
+            self.assertNotIn("2026-12-23T23:59:50Z", content)
             self.assertIn("仓库地址: https://github.com/acme/demo", content)
             self.assertIn("文件路径: app.py:10", content)
             self.assertIn("匹配规则: OpenAI Project API Key (sk-proj-...)", content)
             self.assertIn(f'代码片段: OPENAI_API_KEY = "{SYNTHETIC_KEY_1}"', content)
             self.assertIn("[2]", content)
             self.assertIn(SYNTHETIC_KEY_2, content)
+
+            # 文件命名时间戳遇到跨日 UTC 时应准确转为 UTC+8 次日
+            cross_day_path = archiver.build_event_report_path(
+                datetime(2026, 12, 24, 21, 27, 57, tzinfo=timezone.utc)
+            )
+            self.assertEqual(cross_day_path.name, "scan_event_report_20261225_052757.txt")
 
     def test_cursor_bounds_ids_and_isolates_scopes(self):
         with tempfile.TemporaryDirectory() as tmpdir:

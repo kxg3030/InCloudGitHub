@@ -19,7 +19,12 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from config import MAX_FILE_SIZE_BYTES, SHALLOW_CLONE_TIMEOUT_SECONDS
+from config import (
+    MAX_FILE_SIZE_BYTES,
+    SHALLOW_CLONE_TIMEOUT_SECONDS,
+    format_app_time,
+    now_app_time,
+)
 from console_logger import log_warn
 from secret_detector import SecretDetector
 
@@ -260,7 +265,7 @@ class ShallowCloneScanner:
         root_resolved = root_dir.resolve()
         excluded_dirs = set(self.detector.excluded_dirs)
         excluded_dirs.add(".git")
-        scan_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        scan_time = format_app_time(now_app_time())
         findings: List[Dict] = []
 
         for dirpath, dirnames, filenames in os.walk(root_resolved, topdown=True, followlinks=False):

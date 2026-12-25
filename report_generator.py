@@ -6,7 +6,15 @@ import os
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
-from config import MASK_SECRETS, OUTPUT_DIR
+from config import (
+    MASK_SECRETS,
+    OUTPUT_DIR,
+    format_app_filename_ts,
+    format_app_time,
+    get_app_timezone_label,
+    now_app_time,
+    to_app_timezone,
+)
 from secret_detector import SecretDetector
 
 
@@ -38,8 +46,8 @@ class ReportGenerator:
         os.makedirs(self.output_dir, exist_ok=True)
 
     def build_report_path(self, scan_start_time: Optional[datetime] = None) -> str:
-        """为单次运行固定生成一个报告文件路径，供增量刷新与最终收尾复用同一文件。"""
-        ts = (scan_start_time or datetime.now()).strftime("%Y%m%d_%H%M%S")
+        """为单次运行固定生成一个报告文件路径（使用目标时区命名），供增量刷新与最终收尾复用同一文件。"""
+        ts = format_app_filename_ts(scan_start_time)
         return os.path.join(self.output_dir, f"scan_resp_report_{ts}.txt")
 
     def generate_report(
@@ -54,28 +62,30 @@ class ReportGenerator:
         仅保留时间、仓库地址、文件路径、匹配规则与关键代码片段，不包含多余图标或框线。
         """
         self._ensure_output_dir()
-        report_time = datetime.now()
+        report_time = now_app_time()
+        start_time = to_app_timezone(scan_start_time)
         if output_path:
             filepath = str(output_path)
             parent = os.path.dirname(filepath)
             if parent:
                 os.makedirs(parent, exist_ok=True)
         else:
-            timestamp = report_time.strftime("%Y%m%d_%H%M%S")
+            timestamp = format_app_filename_ts(report_time)
             filename = f"scan_resp_report_{timestamp}.txt"
             filepath = os.path.join(self.output_dir, filename)
 
-        duration = max(0.0, (report_time - scan_start_time).total_seconds())
+        duration = max(0.0, (report_time - start_time).total_seconds())
         duration_str = (
             f"{int(duration // 60)}分{int(duration % 60)}秒"
             if duration >= 60
             else f"{int(duration)}秒"
         )
         repos_count = len({r.get("repo_url") for r in scan_results}) if scan_results else 0
+        tz_label = get_app_timezone_label()
 
         lines: List[str] = [
             "InCloudGitHub 扫描报告",
-            f"扫描时间: {scan_start_time.strftime('%Y-%m-%d %H:%M:%S')} - {report_time.strftime('%Y-%m-%d %H:%M:%S')} (耗时 {duration_str})",
+            f"扫描时间: {format_app_time(start_time)} - {format_app_time(report_time)} ({tz_label}, 耗时 {duration_str})",
             f"扫描类型: {self._format_scan_type(scan_type)}",
             f"命中数: {len(scan_results)} | 涉及仓库: {repos_count}",
             "",
@@ -86,7 +96,7 @@ class ReportGenerator:
         else:
             lines.append("-" * 80)
             for idx, finding in enumerate(scan_results, 1):
-                scan_time = finding.get("scan_time") or report_time.strftime("%Y-%m-%d %H:%M:%S")
+                scan_time = format_app_time(finding.get("scan_time") or report_time)
                 repo_url = finding.get("repo_url", "N/A")
                 file_path = finding.get("file_path", "N/A")
                 line_number = finding.get("line_number")
@@ -204,7 +214,7 @@ class ReportGenerator:
             "low_count": low_count,
             "repos_count": repos_count,
             "has_findings": len(scan_results) > 0,
-            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "generated_at": format_app_time(now_app_time()),
         }
 
     @staticmethod

@@ -72,6 +72,16 @@ class TestWorkflowsAndCLI(unittest.TestCase):
             self.assertNotIn("actions/setup-python@v5", raw)
             self.assertNotIn("actions/upload-artifact@v4", raw)
 
+            # 全部工作流统一显式设置东八区时区，确保文件名与报告时间戳为 UTC+8
+            wf_env = parsed.get("env") or {}
+            self.assertEqual(wf_env.get("TZ"), "Asia/Shanghai", f"{wf_path.name} 应设置 TZ=Asia/Shanghai")
+            self.assertEqual(
+                wf_env.get("APP_TIMEZONE"),
+                "Asia/Shanghai",
+                f"{wf_path.name} 应设置 APP_TIMEZONE=Asia/Shanghai",
+            )
+            self.assertNotIn("执行时间 (UTC)", raw, f"{wf_path.name} 应统一使用 UTC+8 展示执行时间")
+
             # 确认已彻底禁用 Issue 创建权限与步骤（仅做扫描，不上报任何 Issue）
             permissions = parsed.get("permissions") or {}
             self.assertNotIn("issues", permissions, f"{wf_path.name} 不应启用 issues 权限")

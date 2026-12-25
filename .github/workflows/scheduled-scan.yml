@@ -37,6 +37,10 @@ concurrency:
   group: scheduled-scan
   cancel-in-progress: false
 
+env:
+  TZ: Asia/Shanghai
+  APP_TIMEZONE: Asia/Shanghai
+
 permissions:
   contents: write
   # issues: write  # 已禁用 Issue 创建，仅做扫描与报告保存
@@ -141,7 +145,7 @@ jobs:
           {
             echo "# 定时扫描报告"
             echo ""
-            echo "- 执行时间 (UTC): $(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo "- 执行时间 (UTC+8): $(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')"
             echo "- 扫描模式: 自动搜索 AI 相关项目"
             echo "- 扫描状态: ${SCAN_STATUS:-interrupted}"
             echo "- 结束原因: \`${STOP_REASON:-unknown}\`"

@@ -2,12 +2,159 @@
 配置文件 - InCloud GitHub 云上扫描器
 """
 import os
-from typing import List, Optional
+import re
+from datetime import datetime, timedelta, timezone, tzinfo
+from typing import List, Optional, Union
 from urllib.parse import urlparse
 from dotenv import load_dotenv
 
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None
+
 # 加载环境变量
 load_dotenv()
+
+_UTC8_TZ = timezone(timedelta(hours=8))
+_UTC8_ZONE_ALIASES = frozenset(
+    {
+        "asia/shanghai",
+        "asia/chongqing",
+        "asia/hong_kong",
+        "asia/taipei",
+        "asia/singapore",
+        "asia/beijing",
+        "prc",
+        "cst",
+        "beijing",
+    }
+)
+_FIXED_OFFSET_RE = re.compile(
+    r"^(?:UTC|GMT)?\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?$",
+    re.IGNORECASE,
+)
+
+
+def resolve_app_timezone(tz_name: Optional[str] = None) -> tzinfo:
+    """
+    解析应用输出时区（默认东八区 Asia/Shanghai / UTC+8）。
+    支持：
+    - 固定偏移格式：UTC+8 / UTC+08:00 / +08:00 / +8 / GMT-5 / UTC；
+    - IANA 时区名（如 Asia/Shanghai、America/New_York）；
+      在 Windows 缺少 tzdata 时，对东八区常用名称自动回退到标准库固定偏移 UTC+8，零额外依赖。
+    """
+    raw = (
+        tz_name
+        if tz_name is not None
+        else (os.getenv("APP_TIMEZONE") or "Asia/Shanghai")
+    ).strip()
+    if not raw:
+        return _UTC8_TZ
+
+    upper = raw.upper()
+    if upper in ("UTC", "GMT", "Z", "UTC+0", "UTC-0", "+0", "+00:00"):
+        return timezone.utc
+
+    match = _FIXED_OFFSET_RE.match(raw)
+    if match:
+        sign = 1 if match.group(1) == "+" else -1
+        hours = int(match.group(2))
+        minutes = int(match.group(3) or 0)
+        if hours <= 23 and minutes <= 59:
+            return timezone(timedelta(hours=sign * hours, minutes=sign * minutes))
+
+    if ZoneInfo is not None:
+        try:
+            return ZoneInfo(raw)
+        except Exception:
+            pass
+
+    if raw.lower() in _UTC8_ZONE_ALIASES:
+        return _UTC8_TZ
+    return _UTC8_TZ
+
+
+def get_app_timezone() -> tzinfo:
+    """实时获取当前生效的应用输出时区（默认 UTC+8）。"""
+    return resolve_app_timezone()
+
+
+def get_app_timezone_label(tz: Optional[tzinfo] = None) -> str:
+    """返回紧凑时区标签（如 UTC+8、UTC+5:30、UTC）。"""
+    resolved = tz or get_app_timezone()
+    offset = datetime.now(resolved).utcoffset() or timedelta(0)
+    total_minutes = int(offset.total_seconds() // 60)
+    if total_minutes == 0:
+        return "UTC"
+    sign = "+" if total_minutes > 0 else "-"
+    abs_minutes = abs(total_minutes)
+    hours, minutes = divmod(abs_minutes, 60)
+    if minutes == 0:
+        return f"UTC{sign}{hours}"
+    return f"UTC{sign}{hours}:{minutes:02d}"
+
+
+def now_app_time(tz: Optional[tzinfo] = None) -> datetime:
+    """返回带应用时区信息（默认 UTC+8）的当前 aware datetime。"""
+    return datetime.now(tz or get_app_timezone())
+
+
+def to_app_timezone(dt: datetime, tz: Optional[tzinfo] = None) -> datetime:
+    """
+    将 datetime 规范化为目标时区的 aware datetime：
+    - aware datetime（如 UTC）按真实瞬间换算到目标时区；
+    - naive datetime 视为已是目标时区时间并补齐 tzinfo（向后兼容现有调用方与单测）。
+    """
+    resolved = tz or get_app_timezone()
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=resolved)
+    return dt.astimezone(resolved)
+
+
+def format_app_time(
+    value: Optional[Union[datetime, str]] = None,
+    fmt: str = "%Y-%m-%d %H:%M:%S",
+    tz: Optional[tzinfo] = None,
+) -> str:
+    """
+    将 datetime 或带时区的 ISO-8601 字符串（如 GitHub API 的 2026-12-24T19:57:35Z）
+    统一转换为应用时区（默认 UTC+8）格式化输出；无时区标识的已格式化字符串原样保留。
+    """
+    resolved = tz or get_app_timezone()
+    if value is None:
+        return now_app_time(resolved).strftime(fmt)
+    if isinstance(value, datetime):
+        return to_app_timezone(value, resolved).strftime(fmt)
+
+    text = str(value).strip()
+    if not text:
+        return now_app_time(resolved).strftime(fmt)
+
+    if text.endswith(("Z", "z")) or re.search(r"[+-]\d{2}:?\d{2}$", text):
+        normalized_iso = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+        # 兼容 Python 3.10 fromisoformat：将 +0800 转为 +08:00
+        normalized_iso = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", normalized_iso)
+        try:
+            parsed = datetime.fromisoformat(normalized_iso)
+            if parsed.tzinfo is not None:
+                return parsed.astimezone(resolved).strftime(fmt)
+        except ValueError:
+            pass
+    return text
+
+
+def format_app_filename_ts(
+    dt: Optional[datetime] = None,
+    tz: Optional[tzinfo] = None,
+) -> str:
+    """生成用于报告文件命名的目标时区时间戳 YYYYMMDD_HHMMSS（默认 UTC+8）。"""
+    resolved = tz or get_app_timezone()
+    target = to_app_timezone(dt, resolved) if dt is not None else now_app_time(resolved)
+    return target.strftime("%Y%m%d_%H%M%S")
+
+
+APP_TIMEZONE = (os.getenv("APP_TIMEZONE") or "Asia/Shanghai").strip() or "Asia/Shanghai"
 
 
 def normalize_proxy_url(raw_url: str) -> str:

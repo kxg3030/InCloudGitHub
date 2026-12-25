@@ -48,6 +48,10 @@ concurrency:
   group: event-monitor
   cancel-in-progress: false
 
+env:
+  TZ: Asia/Shanghai
+  APP_TIMEZONE: Asia/Shanghai
+
 permissions:
   contents: write
   # issues: write  # 已禁用 Issue 创建，仅做扫描与归档

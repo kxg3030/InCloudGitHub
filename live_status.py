@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from config import LIVE_STATUS_FILE
+from config import LIVE_STATUS_FILE, format_app_time, now_app_time
 
 
 MAX_RECENT_LOGS = 200
@@ -37,7 +37,7 @@ def mask_snippet(snippet: str, secret: str) -> str:
 
 
 def _now_str() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return format_app_time(now_app_time())
 
 
 def default_live_status() -> Dict:
@@ -217,7 +217,7 @@ class LiveStatusTracker:
     def _append_log_locked(self, level: str, message: str):
         self._state["recent_logs"].append(
             {
-                "time": datetime.now().strftime("%H:%M:%S"),
+                "time": now_app_time().strftime("%H:%M:%S"),
                 "level": level.upper(),
                 "message": str(message),
             }
