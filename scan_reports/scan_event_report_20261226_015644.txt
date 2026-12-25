@@ -1,0 +1,19 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-26 01:45:54 - 2026-12-26 02:01:05 (UTC+8, 耗时 15分10秒)
+扫描类型: events:public
+命中数: 2 | 涉及仓库: 2
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-25 19:48:39
+仓库地址: https://github.com/AyGemuy/api-wudysoft
+文件路径: src/lib/gemmy.js:5
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: const FIREBASE_API_KEY = 'AIzaSyCjkwnF44b1b2fpBMXXAIrygFeH8NvPTTM';
+
+[2]
+时间: 2026-12-26 01:00:46
+仓库地址: https://github.com/arrizkyd239-creator/Game
+文件路径: Game22.html:132
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey:"AIzaSyCP7byHQRHz4epI9pcI5YGbtQ7RvUmCAH0",
