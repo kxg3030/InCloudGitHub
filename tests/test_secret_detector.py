@@ -322,6 +322,48 @@ class TestSecretDetector(unittest.TestCase):
         for item in findings:
             self.assertEqual(item["confidence"], "high")
 
+    def test_filters_obvious_fake_test_words_alternating_sequences_and_env_refs(self):
+        """复现近期报告中的典型假 Key：拦截 fake/test/mock/secret/redacted、a1b2c3/abc123/99887766 及 process.env 引用，同时保留真 Key。"""
+        junk_lines = "\n".join([
+            'api_key = "sk-test-abc123def456ghi789012345678901234"',
+            'api_key = "sk-fake-xyz789uvw456rst123012345678901234"',
+            f'let fake_key = "{SYNTHETIC_ANTHROPIC}";',
+            f'const test_api_key = "{SYNTHETIC_OPENAI_PROJ}";',
+            f'const testApiKey = "{SYNTHETIC_OPENAI_PROJ}";',
+            f'const creds = newMockCredentialsProvider("{SYNTHETIC_AWS_AKIA}");',
+            f'("{SYNTHETIC_AWS_AKIA}.", "<redacted>."),',
+            'let k1 = "sk-ant-api03-99887766554433221100aabbccddeeff";',
+            'apiKey: "sk-ant-api03-supersecret9876",',
+            'apiKey: "sk-ant-api03-leakedsecret1234",',
+            'apiKey: "sk-ant-api03-ghostleak9999",',
+            'apiKey: "sk-ant-api03-validkey1111",',
+            'apiKey: "sk-ant-api03-rotatedsecret2222",',
+            'const secret = "sk-ant-api03-plaintextneverretained9999";',
+            'api_key = "sk-e2e-boot-secret-openai"',
+            'MASTER_KEY = "sk-integration-hide-secrets-7426-synthetic-master"',
+            'result = redact("aws_secret_access_key=a1b2c3d4e5f6g7h8i9j0a1b2c3d4e5f6g7h8i9j0")',
+            '"api_key=a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",',
+            '"output": "Your API key is sk-abc123xyz456def789ghi012jkl345mno",',
+            'common = dict(aws_access_key="AKIAOFFLINEREPLAY000")',
+            "const GEMINI_API_KEY = process.env.GEMINI_API_KEY ?? ''",
+        ])
+        self.assertEqual(self.detector.detect_secrets_in_text(junk_lines, "src/app.py"), [])
+
+        # 边界保护：含 test 子串的正常英文词（latest/contest/attest）及正常真实形态密钥仍应稳定检出
+        valid_lines = "\n".join([
+            f'latest_api_key = "{SYNTHETIC_OPENAI_PROJ}"',
+            f'contestToken = "{SYNTHETIC_ANTHROPIC}"',
+            f'attest_key = "{SYNTHETIC_GEMINI}"',
+        ])
+        findings = self.detector.deduplicate_findings(
+            self.detector.detect_secrets_in_text(valid_lines, "src/prod.py")
+        )
+        found_secrets = {item["secret"] for item in findings}
+        self.assertEqual(
+            found_secrets,
+            {SYNTHETIC_OPENAI_PROJ, SYNTHETIC_ANTHROPIC, SYNTHETIC_GEMINI},
+        )
+
     def test_comment_line_downgrades_strong_prefix_to_medium(self):
         text = f'# backup: "{SYNTHETIC_OPENAI_LEGACY}"\n'
         findings = self.detector.detect_secrets_in_text(text, "app/main.py")

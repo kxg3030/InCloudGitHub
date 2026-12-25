@@ -142,8 +142,8 @@ class TestShallowCloneSecurityAndConfig(unittest.TestCase):
 class TestShallowCloneRealGitAndFallback(unittest.TestCase):
     def test_real_local_git_shallow_clone_scans_and_cleans_up_temp_dir(self):
         """真实本机 git 浅克隆端到端测试：检出关键字 + 扫完即删不残留临时目录。"""
-        custom_pattern = r"CUSTOM_TEST_MARKER_[A-Za-z0-9]{24}"
-        custom_value = "CUSTOM_TEST_MARKER_Q7mK9pR2vX8nL4wZtB6yC3fH"
+        custom_pattern = r"CUSTOM_CLONE_MARKER_[A-Za-z0-9]{24}"
+        custom_value = "CUSTOM_CLONE_MARKER_Q7mK9pR2vX8nL4wZtB6yC3fH"
         with tempfile.TemporaryDirectory() as workspace:
             ws = Path(workspace)
             src_repo = ws / "sample_repo"

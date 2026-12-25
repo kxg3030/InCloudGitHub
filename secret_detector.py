@@ -23,11 +23,67 @@ _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 _BPE_ENCODER_UNSET = object()
 _CACHED_BPE_ENCODER: object = _BPE_ENCODER_UNSET
 
-# 词边界示例关键词：避免误杀 latest / contest / attest 等包含 test 子串的正常词
+# 标识符段边界示例/测试/假密钥关键词：
+# 使用 (?<![A-Za-z0-9]) / (?![A-Za-z0-9]) 使下划线 _ 与连字符 - 均可作词边界，
+# 拦截 fake_key / test_api_key / # Fake key / <redacted>，同时绝不误杀 latest / contest / attest 等正常词
 _EXAMPLE_LINE_PATTERN = re.compile(
-    r"\b(?:example|sample|demo|placeholder|your[_-]api[_-]key|changeme|change[_-]me|"
-    r"replace[_-]me|replace[_-]with|insert[_-]your)\b",
+    r"(?<![A-Za-z0-9])(?:"
+    r"example|sample|demo|placeholder|your[_-]api[_-]key|changeme|change[_-]me|"
+    r"replace[_-]me|replace[_-]with|insert[_-]your|"
+    r"fake|test|testing|mock|dummy|stub|fixture|redacted|synthetic|"
+    r"offline[_-]?replay|not[_-]?a[_-]?(?:real[_-]?)?key"
+    r")(?![A-Za-z0-9])",
     re.IGNORECASE,
+)
+
+# 驼峰命名中的明显测试/造假标识符（如 fakeApiKey / testSecret / newMockCredentialsProvider），
+# 不误杀 latestToken / contestApiKey
+_EXAMPLE_CAMELCASE_LINE_PATTERN = re.compile(
+    r"(?<![A-Za-z])(?:fake|test|mock|dummy|stub|sample|example|placeholder)(?=[A-Z])"
+    r"|(?<=[a-z0-9])(?:Fake|Test|Mock|Dummy|Stub|Sample|Example|Placeholder|Redacted)(?=[A-Z]|[^A-Za-z0-9]|$)"
+)
+
+# API Key 去前缀正文内明显的造假/测试/占位单词（真随机密钥出现 4+ 字母固定英文词概率极低）
+_SECRET_OBVIOUS_FAKE_WORD_RE = re.compile(
+    r"(?:fake|test|mock|dummy|stub|sample|example|placeholder|changeme|"
+    r"redacted|synthetic|fixture|offline|replay|secret|leaked|plaintext|"
+    r"invalid|expired|revoked|notreal|yourkey|mykey|validkey|wrongkey|"
+    r"badkey|deadbeef|cafebabe|foobar|qwerty|asdfgh|zxcvbn)",
+    re.IGNORECASE,
+)
+
+# API Key 正文内由分隔符或首尾界定的短测试/占位词（避免随机串偶发 3 字母误杀）
+_SECRET_DELIMITED_FAKE_TOKEN_RE = re.compile(
+    r"(?:^|[-_.])(?:e2e|dev|local|demo|foo|bar|baz|tmp|temp|none|null|xxx|yyy|zzz)(?:$|[-_.])",
+    re.IGNORECASE,
+)
+
+# 纯同大小写英文词 + 尾部短数字串拼凑的假 Key（如 ghostleak9999、OFFLINEREPLAY000）；调用处排除纯 hex
+_MONO_CASE_TRAILING_DIGITS_RE = re.compile(r"^(?:[a-z]{6,}|[A-Z]{6,})\d{3,6}$")
+
+# 代码变量属性引用误匹配（如 const GEMINI_API_KEY = process.env.GEMINI_API_KEY）
+_CODE_EXPRESSION_VALUE_RE = re.compile(
+    r"^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|window\.env|"
+    r"self\.config|config|settings|env)\.[A-Za-z0-9_.-]+$",
+    re.IGNORECASE,
+)
+
+# 人工编造的 3 字母 + 3 数字常见假序列（如 abc123、def456、xyz789、123abc）
+_COMMON_ALPHANUM_FAKE_CHUNKS = (
+    "abc123",
+    "123abc",
+    "def456",
+    "456def",
+    "ghi789",
+    "789ghi",
+    "xyz123",
+    "xyz456",
+    "xyz789",
+    "789xyz",
+    "uvw456",
+    "rst123",
+    "jkl345",
+    "mno678",
 )
 
 # 注释行里的示例提示词
@@ -545,9 +601,12 @@ class SecretDetector:
     @staticmethod
     def _has_sequential_fake_pattern(body: str) -> bool:
         """
-        检测明显由连续字母/数字顺序拼凑的假密钥：
+        检测明显由规律字符/顺序字符拼凑的假密钥：
         1. 同时包含 6 位连续字母（abcdef/fedcba）与 6 位连续数字（如 123456/012345）；
-        2. 或包含 >=8 位连续字母/数字顺序串（如 abcdefgh / 12345678）。
+        2. 或包含 >=8 位连续字母/数字顺序串（如 abcdefgh / 12345678）；
+        3. 或包含 >=3 对同向递增/递减的交替字母数字串（如 a1b2c3 / b2c3d4 / 1a2b3c / c3b2a1）；
+        4. 或包含常见 3 字母+3 数字人工假段（如 abc123 / def456 / xyz789 / 123abc）；
+        5. 或包含 >=4 对双字符成对连续递增/递减串（如 99887766 / 11223344 / aabbccdd）。
         单次 6 位短顺序串不单独拦截，避免误杀高熵随机真密钥。
         """
         lowered = body.lower()
@@ -559,6 +618,40 @@ class SecretDetector:
             return True
         if any(seq in lowered for seq in _DIGIT_SEQ_8):
             return True
+        if any(chunk in lowered for chunk in _COMMON_ALPHANUM_FAKE_CHUNKS):
+            return True
+
+        # 检测 >=3 对同向递增/递减的交替字母数字序列（如 a1b2c3、1a2b3c、c3b2a1）
+        n = len(lowered)
+        for i in range(0, n - 5):
+            c0, c1, c2, c3, c4, c5 = lowered[i : i + 6]
+            if c0.isalpha() and c2.isalpha() and c4.isalpha() and c1.isdigit() and c3.isdigit() and c5.isdigit():
+                d_alpha_1 = ord(c2) - ord(c0)
+                d_alpha_2 = ord(c4) - ord(c2)
+                d_digit_1 = ord(c3) - ord(c1)
+                d_digit_2 = ord(c5) - ord(c3)
+                if d_alpha_1 in (1, -1) and d_alpha_1 == d_alpha_2 == d_digit_1 == d_digit_2:
+                    return True
+            elif c0.isdigit() and c2.isdigit() and c4.isdigit() and c1.isalpha() and c3.isalpha() and c5.isalpha():
+                d_digit_1 = ord(c2) - ord(c0)
+                d_digit_2 = ord(c4) - ord(c2)
+                d_alpha_1 = ord(c3) - ord(c1)
+                d_alpha_2 = ord(c5) - ord(c3)
+                if d_digit_1 in (1, -1) and d_digit_1 == d_digit_2 == d_alpha_1 == d_alpha_2:
+                    return True
+
+        # 检测 >=4 对双字符成对连续递增/递减（如 99887766、11223344、aabbccdd）
+        for i in range(0, n - 7):
+            p0, p1, p2, p3, p4, p5, p6, p7 = lowered[i : i + 8]
+            if p0 == p1 and p2 == p3 and p4 == p5 and p6 == p7:
+                if (
+                    (p0.isdigit() and p2.isdigit() and p4.isdigit() and p6.isdigit())
+                    or (p0.isalpha() and p2.isalpha() and p4.isalpha() and p6.isalpha())
+                ):
+                    step = ord(p2) - ord(p0)
+                    if step in (1, -1) and (ord(p4) - ord(p2)) == step and (ord(p6) - ord(p4)) == step:
+                        return True
+
         return False
 
     def _is_likely_example(self, line: str, secret: str) -> bool:
@@ -581,6 +674,8 @@ class SecretDetector:
             for prefix in (
                 "sk-or-v1-",
                 "sk-proj-",
+                "sk-ant-api03-",
+                "sk-ant-admin01-",
                 "sk-ant-",
                 "sk-svcacct-",
                 "sk-admin-",
@@ -603,13 +698,26 @@ class SecretDetector:
         if len(set(body)) <= 4:
             return True
 
+        # 拦截代码变量引用被环境变量正则误捕（如 process.env.GEMINI_API_KEY）
+        if not is_pem_private_key and _CODE_EXPRESSION_VALUE_RE.match(secret.strip()):
+            return True
+
         # 检查密钥自身的占位符模式（PEM 私钥跳过头部，仅检查正文）
         check_target = body if is_pem_private_key else secret
         for placeholder_re in _SECRET_PLACEHOLDER_PATTERNS:
             if placeholder_re.search(check_target):
                 return True
 
-        # 检查连续字母/数字顺序拼凑的假密钥（如 abcdef + 123456）
+        # 检查密钥正文内明显的测试/造假/占位英文词（如 fake / test / mock / secret / replay / offline）
+        if not is_pem_private_key:
+            if _SECRET_OBVIOUS_FAKE_WORD_RE.search(body):
+                return True
+            if _SECRET_DELIMITED_FAKE_TOKEN_RE.search(body):
+                return True
+            if not all(ch in _HEX_CHARS for ch in body) and _MONO_CASE_TRAILING_DIGITS_RE.match(body):
+                return True
+
+        # 检查连续字母/数字、交替序列（如 a1b2c3）及双字符成对顺序拼凑的假密钥
         if self._has_sequential_fake_pattern(body):
             return True
 
@@ -635,8 +743,8 @@ class SecretDetector:
         ):
             return True
 
-        # 检查代码行中的词边界示例词
-        if _EXAMPLE_LINE_PATTERN.search(line):
+        # 检查代码行中的明显示例/测试/造假词（同时覆盖 snake_case/kebab-case 与 CamelCase 标识符）
+        if _EXAMPLE_LINE_PATTERN.search(line) or _EXAMPLE_CAMELCASE_LINE_PATTERN.search(line):
             return True
 
         return False
