@@ -1,0 +1,68 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-25 10:45:50 - 2026-12-25 11:30:50 (UTC+8, 耗时 45分0秒)
+扫描类型: 自动双源扫描（最新活跃仓库 + Code Search）
+命中数: 9 | 涉及仓库: 7
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-25 10:50:59
+仓库地址: https://github.com/Significant-Gravitas/AutoGPT
+文件路径: autogpt_platform/backend/backend/util/credential_scrubbing_test.py:75
+匹配规则: 通用 API_KEY/api_key 变量赋值
+代码片段: API_KEY = "AIzaSyB4kQ9xR2mW7pL5vT8nJ3hF6cD1gZ0eY"
+
+[2]
+时间: 2026-12-25 11:00:55
+仓库地址: https://github.com/juanhuttemann/deep-research
+文件路径: internal/ui/testdata/checker/and-or-at-scale.json:98
+匹配规则: 通用 API_KEY/api_key 变量赋值
+代码片段: ...rices, and your existing system.\n\n**The next step is not more reading.**  \nIt is understanding what actually makes sense for your home.\n\n[Check what options are available in your area](https://leads.leadsmartinc.com/?api_key=eccf565586cda416df8b89f66df641fee9a1bcb8&affiliate_source=albertowaizel1&category=&funnel=3&buttons=btn-success&step=1)\n\nRelated Decisions\n-----------------\n\n*   [Should I install a heat pump?](https://www.heatpumpinsights.com/should-i-install-heat-pump/)\n    \...
+
+[3]
+时间: 2026-12-25 11:02:00
+仓库地址: https://github.com/NabinSharmaitgithub/stardive-android
+文件路径: app/google-services.json:39
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "current_key": "AIzaSyCrzwXLH5UkYDYhK1M3tX2CvTH8PMFHoGw"
+
+[4]
+时间: 2026-12-25 11:07:02
+仓库地址: https://github.com/noteflowai/ai-chat-for-amazon-bedrock
+文件路径: tests/api-key.php:135
+匹配规则: AWS Bedrock API Key (ABSK...)
+代码片段: $long_term  = 'ABSKQmVkcm9ja0FQSUtleS1leGFtcGxlLWF0LTEyMzQ1Njc4OTAxMjo' . str_repeat( 'A', 60 ) . '=';
+
+[5]
+时间: 2026-12-25 11:14:54
+仓库地址: https://github.com/hawfinchtechnologies/mcp-infundo
+文件路径: crates/mcp-policy/src/policy_hardening_test.rs:164
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: let google = "AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe";
+
+[6]
+时间: 2026-12-25 11:28:06
+仓库地址: https://github.com/EvanBacon/pillar-valley
+文件路径: google-services.json:24
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "current_key": "AIzaSyAzxfrIHhdVQj-B6oAxuAME3zeSPsoS-U8"
+
+[7]
+时间: 2026-12-25 11:28:06
+仓库地址: https://github.com/EvanBacon/pillar-valley
+文件路径: app.json:29
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "apiKey": "AIzaSyAkOa9Hyx6aKaSItFWBbrw_zou6RlQYdck",
+
+[8]
+时间: 2026-12-25 11:28:06
+仓库地址: https://github.com/EvanBacon/pillar-valley
+文件路径: GoogleService-Info.plist:10
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: <string>AIzaSyDyq9f7W52GCYiBUzgCJCI45IlXaJYAoOU</string>
+
+[9]
+时间: 2026-12-25 11:28:25
+仓库地址: https://github.com/sushiswap/sushiswap-lite
+文件路径: app.json:26
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "apiKey": "AIzaSyANcyrmKaNPrM3QuRR17eA5a6iIDYt4NfQ",
