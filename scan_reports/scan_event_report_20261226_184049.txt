@@ -1,0 +1,12 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-26 17:58:34 - 2026-12-26 18:40:49 (UTC+8, 耗时 42分15秒)
+扫描类型: events:public
+命中数: 1 | 涉及仓库: 1
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-26 00:58:51
+仓库地址: https://github.com/ewfulgham/guides
+文件路径: leafgreen-guide/firebase-config.js:6
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey: "AIzaSyB1WKWGJT4G6on_PGfuyYkCtl0guYKiNkQ",
