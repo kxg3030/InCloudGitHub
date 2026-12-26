@@ -1,0 +1,33 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-26 11:00:18 - 2026-12-26 11:35:33 (UTC+8, 耗时 35分15秒)
+扫描类型: events:public
+命中数: 4 | 涉及仓库: 4
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-26 10:08:46
+仓库地址: https://github.com/AkshayKargaonkar/akshaykargaonkar.github.io
+文件路径: assets/js/script.js:237
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey: "AIzaSyAwwHXb-pxsnioCe-OpxnL_QD7W2VugesM",
+
+[2]
+时间: 2026-12-25 07:08:15
+仓库地址: https://github.com/RhyanGames/appatalho
+文件路径: config.js:3
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey: "AIzaSyAMA1f2JdB9hnlJsAG-VPyRxgdhN2Akgcw",
+
+[3]
+时间: 2026-12-26 01:47:32
+仓库地址: https://github.com/noersuhasbi-cloud/WARMINDO-PD-28
+文件路径: firebase-applet-config.json:4
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "apiKey": "AIzaSyBTXmv2g9DFME11hufgbM7uiGgb_l_amVg",
+
+[4]
+时间: 2026-12-25 03:13:11
+仓库地址: https://github.com/venesshn/picky-ricky
+文件路径: assets/tracker.4cdde1f6.js:1
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: (()=>{var Y={id:"2026-12-24",at:Date.parse("2026-12-24T19:11:00Z")},P=864e5;var B={apiKey:"AIzaSyBwUQ4OsQgA1KvlzgkSJhfT4qJYf2WH128",authDomain:"picky-ricky.firebaseapp.com",projectId:"picky-ricky",storageBucket:"picky-ricky.firebasestorage.app",messagingSenderId:"923495638775",appId:"1:923495638775:web:b8ce3d33586d56745195f2"};var{root:re,cloud:le}=document.body.dataset,G;var Z=()=>G??(G=new Promise((e,t)=>{let n=document.createElement("script");n.src=re+le,n.onload=()=>e(globalThis.PickyCloud),...
