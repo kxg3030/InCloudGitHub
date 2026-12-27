@@ -1,0 +1,12 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-28 03:46:51 - 2026-12-28 03:58:39 (UTC+8, 耗时 11分48秒)
+扫描类型: events:public
+命中数: 1 | 涉及仓库: 1
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-26 20:18:02
+仓库地址: https://github.com/saphirio-app/saphirio
+文件路径: groupes.html:179
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey:"AIzaSyBds84XW-DLGUBV2XjMed3O3IYwfQffzfY",
