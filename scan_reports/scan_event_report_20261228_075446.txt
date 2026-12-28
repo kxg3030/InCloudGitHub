@@ -1,0 +1,26 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-28 07:54:19 - 2026-12-28 08:34:29 (UTC+8, 耗时 40分9秒)
+扫描类型: events:public
+命中数: 3 | 涉及仓库: 3
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-26 19:55:24
+仓库地址: https://github.com/arrizkyd239-creator/Game
+文件路径: Game39.html:170
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey:"AIzaSyCP7byHQRHz4epI9pcI5YGbtQ7RvUmCAH0",
+
+[2]
+时间: 2026-12-27 21:18:04
+仓库地址: https://github.com/IRA-in/research-crime-awareness
+文件路径: index.html:179
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: const firebaseConfig={apiKey:"AIzaSyAG6c4J3pi1_hpKS7Xo1DueI_yR6-UvdpM",authDomain:"ira-crime-research.firebaseapp.com",projectId:"ira-crime-research",storageBucket:"ira-crime-research.firebasestorage.app",messagingSenderId:"336612283549",appId:"1:336612283549:web:b001ec877b3f3761f53074"};
+
+[3]
+时间: 2026-12-27 01:05:57
+仓库地址: https://github.com/merlhn/ehliyet
+文件路径: assets/js/firebase.js:1
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: import{initializeApp as e}from"https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";import{getAuth as t,GoogleAuthProvider as a,signInWithPopup as o,signInWithRedirect as sr,getRedirectResult as rr,signOut as i,onAuthStateChanged as r,reauthenticateWithPopup as ra,deleteUser as du}from"https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";const s=e({apiKey:"AIzaSyDmyoZ-Wa-zqzimqaIV--9tN2TFdvhRcmo",authDomain:"localhost"===location.hostname||"127.0.0.1"===location.hostname?"ehliyet-...
