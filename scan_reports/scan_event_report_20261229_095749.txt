@@ -1,0 +1,89 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-29 09:54:21 - 2026-12-29 10:31:58 (UTC+8, 耗时 37分36秒)
+扫描类型: events:public
+命中数: 12 | 涉及仓库: 2
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: __next.!KHNpdGUp.txt:27
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[2]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: account.txt:39
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[3]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: account/__next.!KHNpdGUp.txt:27
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[4]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: badge.txt:38
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[5]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: badge/__next.!KHNpdGUp.txt:27
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[6]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: community.txt:38
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[7]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: community/__next.!KHNpdGUp.txt:27
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[8]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: compare.txt:38
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[9]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: compare/__next.!KHNpdGUp.txt:27
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[10]
+时间: 2026-12-29 03:17:02
+仓库地址: https://github.com/Howlks/specialist-gerenciador
+文件路径: create-skill.txt:39
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: ...044e49394fd79c4caf5b661fe8ca30"},"port":47821,"marketplaceOpen":true},"account":{"googleClientIdWeb":"906855993915-eigr5hadevv8fovidh7uest791b9v3es.apps.googleusercontent.com","googlePickerAppId":"906855993915","googlePickerKey":"AIzaSyDFI5qb3Tjsq4QVnu20N70HHS8MmlAEHCA"},"npm":{"version":"3.69.2"},"github":{"repo":"Howlks/specialist-gerenciador","stars":1,"forks":0},"contributors":[{"login":"HerbertJulio","avatar":"https://avatars.githubusercontent.com/u/101672576?v=4","roles":["code"]}],"discus...
+
+[11]
+时间: 2026-12-28 10:40:42
+仓库地址: https://github.com/victorcorcovia/ecommerce-platform
+文件路径: app/firebase-contexto.js:18
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey: "AIzaSyAh60FCexFry1q3o2Ba0hzJ0EY7cWC-HbU",
+
+[12]
+时间: 2026-12-28 10:40:42
+仓库地址: https://github.com/victorcorcovia/ecommerce-platform
+文件路径: app/firebase-contexto.js:29
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey: "AIzaSyDLDjSnA_jHxB9LQ-1_-KtyFbx1N2N0hJs",
