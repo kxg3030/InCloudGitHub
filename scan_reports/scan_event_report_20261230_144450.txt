@@ -1,0 +1,12 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-30 14:26:33 - 2026-12-30 14:44:50 (UTC+8, 耗时 18分16秒)
+扫描类型: events:public
+命中数: 1 | 涉及仓库: 1
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-29 20:17:38
+仓库地址: https://github.com/cmjungspc-afk/xm-count
+文件路径: gift/backup.html:10
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: firebase.initializeApp({apiKey:"AIzaSyDQc581uTIftCreCMgXrG46-7CX1_kGFKs",authDomain:"ichon-schedule.firebaseapp.com",projectId:"ichon-schedule",appId:"1:156976976207:web:ea6c92532387681f5b353a"});
