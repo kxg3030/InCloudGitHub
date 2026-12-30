@@ -1,0 +1,33 @@
+InCloudGitHub 扫描报告
+扫描时间: 2026-12-30 23:10:15 - 2026-12-31 00:01:00 (UTC+8, 耗时 50分44秒)
+扫描类型: events:public
+命中数: 4 | 涉及仓库: 3
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-30 12:32:06
+仓库地址: https://github.com/seong918/ssantime
+文件路径: deals/2503bbf6e9ee.html:43
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: <script>window.SS_PUSH={"apiKey":"AIzaSyBYGCf2XiFP-uy5x3b-Z_eh_RpR6u-yDjQ","projectId":"ssantime-naver","messagingSenderId":"1009738371231","appId":"1:1009738371231:web:0a434891055eee1a7d12aa","vapidKey":"BK1Kn6kGcNG9FlQLpyYEp78lbM28Gzy8CZ_3YBtNPiOurYUn3K1O6DavNCBdHfVqi7jOlRwjFZ4POrV_SnKxMQA","sw":"/firebase-messaging-sw.js","topic":"deals"};</script>
+
+[2]
+时间: 2026-12-30 12:32:06
+仓库地址: https://github.com/seong918/ssantime
+文件路径: deals/34f5d2b32b20.html:41
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: <script>window.SS_PUSH={"apiKey":"AIzaSyBYGCf2XiFP-uy5x3b-Z_eh_RpR6u-yDjQ","projectId":"ssantime-naver","messagingSenderId":"1009738371231","appId":"1:1009738371231:web:0a434891055eee1a7d12aa","vapidKey":"BK1Kn6kGcNG9FlQLpyYEp78lbM28Gzy8CZ_3YBtNPiOurYUn3K1O6DavNCBdHfVqi7jOlRwjFZ4POrV_SnKxMQA","sw":"/firebase-messaging-sw.js","topic":"deals"};</script>
+
+[3]
+时间: 2026-12-30 03:54:24
+仓库地址: https://github.com/eduardo-marca/utfpr-guia-programacao-competitiva
+文件路径: docs/javascripts/conta.js:13
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey: "AIzaSyBms_Bpz9Bamg8M02eBfPli2M03NW72FY0",
+
+[4]
+时间: 2026-12-30 12:37:06
+仓库地址: https://github.com/josericardolirape-design/FINANCEIRO-SELOS-E-OS-
+文件路径: firebase-applet-config.json:4
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "apiKey": "AIzaSyALE7NMhVZgMPfkrjaMRVlHAS18Ak3Z9LA",
