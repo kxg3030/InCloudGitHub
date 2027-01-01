@@ -1,0 +1,12 @@
+InCloudGitHub 扫描报告
+扫描时间: 2027-01-01 16:19:45 - 2027-01-01 16:20:11 (UTC+8, 耗时 25秒)
+扫描类型: events:public
+命中数: 1 | 涉及仓库: 1
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-31 03:21:08
+仓库地址: https://github.com/ysmayylcxik636-lgtm/Ulgam
+文件路径: index(2) (1).html:95
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: apiKey: "AIzaSyATBxGJUW9K4W5Tpq7h9b9bqCMJLJ12a2U",
