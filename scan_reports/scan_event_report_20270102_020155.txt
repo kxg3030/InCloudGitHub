@@ -1,0 +1,12 @@
+InCloudGitHub 扫描报告
+扫描时间: 2027-01-02 01:24:55 - 2027-01-02 02:01:55 (UTC+8, 耗时 36分59秒)
+扫描类型: events:public
+命中数: 1 | 涉及仓库: 1
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2026-12-31 15:48:24
+仓库地址: https://github.com/ofekron33/apartment_fetcher
+文件路径: firebase_token.json:5
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: "api_key": "AIzaSyASXIdOzl71__LJtYkSYS7kVzXorA9NDKg"
