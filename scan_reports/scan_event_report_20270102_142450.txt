@@ -1,0 +1,12 @@
+InCloudGitHub 扫描报告
+扫描时间: 2027-01-02 14:14:25 - 2027-01-02 14:24:50 (UTC+8, 耗时 10分25秒)
+扫描类型: events:public
+命中数: 1 | 涉及仓库: 1
+
+--------------------------------------------------------------------------------
+[1]
+时间: 2027-01-01 13:59:37
+仓库地址: https://github.com/arbinxetri33-wq/-daily-khata
+文件路径: pos.html:28
+匹配规则: Google AI Studio / Gemini API Key (AIza...)
+代码片段: const app=firebase.initializeApp({apiKey:'AIzaSyBqgDLhzX_kC9xj6Ik3yXNH72u8D04yijA',authDomain:'hello-burger-system.firebaseapp.com',projectId:'hello-burger-system',appId:'1:328980664146:web:1a2a98a30d835ca70af48b'},'khata');
